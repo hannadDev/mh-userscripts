@@ -221,9 +221,9 @@
         // Table Body
         const tableBody = document.createElement("tbody");
 
-        var j = 0
+        let j = 0
         for (const location in golemStats) {
-            var tableRow = document.createElement("tr");
+            const tableRow = document.createElement("tr");
             tableRow.id = "golem-stats-table-row-" + j
 
             for (let i = 0; i < headings.length; ++i) {
@@ -240,7 +240,7 @@
         }
 
         // Total Stats
-        var totalStatsRow = document.createElement("tr");
+        const totalStatsRow = document.createElement("tr");
         totalStatsRow.id = "golem-stats-table-row-total";
         totalStatsRow.classList.add("hd-table-footer-tr");
 
