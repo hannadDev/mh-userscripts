@@ -1,5 +1,8 @@
 __Journal Log Tracker__
 
+v1.4.2
+- Changed pagination into a scrollable table
+
 v1.4.1
 - Fixed an issue grabbing the date due to a removed space from the date string in the journal log
 

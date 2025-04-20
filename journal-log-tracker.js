@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Journal Log Tracker
-// @version      1.4.1
+// @version      1.4.2
 // @description  Tracks when your journal log is going to show up next and shows a button to access your last journal log
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -18,7 +18,6 @@
     let isDebug = false;
 
     const localStorageKey = `mh-journal-log-tracker`;
-    const PAGE_SIZE = 10;
 
     let storedData = {};
     //#endregion
@@ -275,10 +274,10 @@
         let contentType = "application/json;charset=utf-8;";
 
         if (window.navigator && window.navigator.msSaveOrOpenBlob) {
-            var blob = new Blob([decodeURIComponent(encodeURI(JSON.stringify(storedData)))], { type: contentType });
+            const blob = new Blob([decodeURIComponent(encodeURI(JSON.stringify(storedData)))], { type: contentType });
             navigator.msSaveOrOpenBlob(blob, filename);
         } else {
-            var a = document.createElement('a');
+            const a = document.createElement('a');
             a.download = filename;
             a.href = 'data:' + contentType + ',' + encodeURIComponent(JSON.stringify(storedData));
             a.target = '_blank';
@@ -360,7 +359,7 @@
         }
     }
 
-    function showLogs(page = 1, enableDeleteLogs = false) {
+    function showLogs(enableDeleteLogs = false) {
         document.querySelectorAll("#journal-logs-popup-div").forEach(el => el.remove());
 
         const journalLogsPopup = document.createElement("div");
@@ -393,6 +392,10 @@
 
         journalLogs.appendChild(document.createElement("br"));
 
+        // Table container
+        const journalLogsTableContainer = document.createElement("form");
+        journalLogsTableContainer.style = "max-height: 250px; overflow-y: auto;";
+
         // Table for journal logs
         const journalLogsTable = document.createElement("table");
         journalLogsTable.id = "journal-logs-table"
@@ -423,15 +426,6 @@
 
         let j = 0;
         for (const logId of logIDs) {
-            if (j < PAGE_SIZE * (page - 1)) {
-                ++j;
-                continue;
-            }
-
-            if (j >= PAGE_SIZE * page) {
-                break;
-            }
-
             const tableRow = document.createElement("tr");
             tableRow.id = "journal-logs-table-row-" + j
 
@@ -462,8 +456,7 @@
                     link.href = "#";
                     link.addEventListener("click", function () {
                         deleteLog(logId);
-                        const pagesCount = Math.ceil(Object.keys(storedData.logs).length / PAGE_SIZE);
-                        showLogs(page > pagesCount ? pagesCount : page, true);
+                        showLogs(true);
                         return false;
                     });
 
@@ -492,69 +485,8 @@
 
         // Final append
         journalLogsTable.appendChild(tableBody)
-        journalLogs.appendChild(journalLogsTable);
-
-        // Pagination links
-        journalLogs.appendChild(document.createElement("br"));
-        const pagesCount = Math.ceil(Object.keys(storedData.logs).length / PAGE_SIZE);
-
-        const paginationDiv = document.createElement("div");
-        const firstPageLink = document.createElement("a");
-        firstPageLink.innerText = "<< First";
-        firstPageLink.classList.add("hd-mx-2");
-        paginationDiv.appendChild(firstPageLink);
-
-        const previousPageLink = document.createElement("a");
-        previousPageLink.innerText = "< Prev";
-        previousPageLink.classList.add("hd-mx-2");
-        paginationDiv.appendChild(previousPageLink);
-
-        if (page > 1) {
-            firstPageLink.href = "#";
-
-            firstPageLink.addEventListener("click", function () {
-                showLogs(1, enableDeleteLogs);
-                return false;
-            });
-
-            previousPageLink.href = "#";
-
-            previousPageLink.addEventListener("click", function () {
-                showLogs(page - 1, enableDeleteLogs);
-                return false;
-            });
-        }
-
-        const currentPageText = document.createElement("span");
-        currentPageText.innerText = `${page} of ${pagesCount}`;
-        currentPageText.classList.add("hd-mx-2");
-        paginationDiv.appendChild(currentPageText);
-
-        const nextPageLink = document.createElement("a");
-        nextPageLink.innerText = "Next >";
-        nextPageLink.classList.add("hd-mx-2");
-        paginationDiv.appendChild(nextPageLink);
-
-        const lastPageLink = document.createElement("a");
-        lastPageLink.innerText = "Last >>";
-        lastPageLink.classList.add("hd-mx-2");
-        paginationDiv.appendChild(lastPageLink);
-
-        if (page < pagesCount) {
-            nextPageLink.href = "#";
-            nextPageLink.addEventListener("click", function () {
-                showLogs(page + 1, enableDeleteLogs);
-                return false;
-            });
-
-            lastPageLink.href = "#";
-            lastPageLink.addEventListener("click", function () {
-                showLogs(pagesCount, enableDeleteLogs);
-                return false;
-            });
-        }
-
-        journalLogs.appendChild(paginationDiv);
+        journalLogsTableContainer.appendChild(journalLogsTable);
+        journalLogs.appendChild(journalLogsTableContainer);
 
         // Manual fetch link. Remove to other tab later
         journalLogs.appendChild(document.createElement("br"));
@@ -600,7 +532,7 @@
             confirmDeleteLogsLink.classList.add("hd-button");
             confirmDeleteLogsLink.addEventListener("click", function () {
                 setData(storedData);
-                showLogs(1, !enableDeleteLogs);
+                showLogs(!enableDeleteLogs);
                 return false;
             });
 
@@ -612,7 +544,7 @@
             discardDeleteLogsLink.classList.add("hd-button");
             discardDeleteLogsLink.addEventListener("click", function () {
                 storedData = getStoredData();
-                showLogs(1, !enableDeleteLogs);
+                showLogs(!enableDeleteLogs);
                 return false;
             });
 
@@ -624,7 +556,7 @@
             toggleDeleteLogsLink.href = "#";
             toggleDeleteLogsLink.classList.add("hd-button");
             toggleDeleteLogsLink.addEventListener("click", function () {
-                showLogs(page, !enableDeleteLogs);
+                showLogs(!enableDeleteLogs);
                 return false;
             });
 
