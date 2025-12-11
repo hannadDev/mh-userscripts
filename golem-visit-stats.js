@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Golem Visit Stats
-// @version      2.1.0
+// @version      2.1.1
 // @description  Shows golem visit numbers without having to bell your golem or have an idle one. Also adds a small tooltip in the aura to inform you of the hours left until max aura and the number of golems / hats needed for it.
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -386,7 +386,7 @@
             endAuraTextSplit = endAuraTextSplit.replace(")", "");
             let endAuraDateTextSplit = endAuraTextSplit.trim().split(" ");
 
-            const endTimeSplit = endAuraDateTextSplit[4].split(":");
+            const endTimeSplit = endAuraDateTextSplit[3].split(":");
             let endHours = endTimeSplit[0];
             const endMinutes = endTimeSplit[1].slice(0, endTimeSplit[1].length - 2);
             let endPeriod = endTimeSplit[1].slice(endTimeSplit[1].length - 2, endTimeSplit[1].length);

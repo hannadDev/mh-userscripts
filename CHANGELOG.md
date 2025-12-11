@@ -73,6 +73,9 @@ v0.1
 
 __Golem Visit Stats__
 
+v2.1.1
+- Fixed another issue in calculating hours unitl max aura
+
 v2.1.0
 - Added buttons to show previous years' data cached
 
