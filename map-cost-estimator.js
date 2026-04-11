@@ -6,7 +6,7 @@
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
 // @match        https://www.mousehuntgame.com/*
 // @icon         https://cdn-icons-png.freepik.com/512/2144/2144838.png
-// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/scripts/utils.js
+// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.2/scripts/utils.js
 // @require      https://cdn.jsdelivr.net/npm/mousehunt-utils@1.10.5/mousehunt-utils.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js
 // @license      MIT
@@ -39,8 +39,8 @@
 
     // #region Stylesheets
 
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/stylesheets/main.css");
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/stylesheets/map-cost-estimator.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.2/stylesheets/main.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.2/stylesheets/map-cost-estimator.css");
 
     // #endregion
 

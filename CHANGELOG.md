@@ -1,4 +1,12 @@
 __Map Cost Estimator__
+
+v1.1.1
+- Fixed map-cost-estimator width changing after dragging it
+
+v1.1.0
+- Added same slot prices as default for pricing leech slots
+- Minor fixes in CSS
+
 v1.0.0
 - Initial version of the script. Map Cost Estimator with historic prices for items & mice, as well as ability to store maps done and view them later.
 
