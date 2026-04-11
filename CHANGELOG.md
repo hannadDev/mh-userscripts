@@ -1,5 +1,8 @@
 __Map Cost Estimator__
 
+v1.1.2
+- Fixed initial values of samePriceSlots
+
 v1.1.1
 - Fixed map-cost-estimator width changing after dragging it
 

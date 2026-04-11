@@ -1,6 +1,5 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.1.1
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -246,7 +245,7 @@
             dust_cost: ss.dustCost || 0,
             misc_cost: ss.miscCost || 0,
             slot_prices: ss.slotPrices || [],
-            same_price_slots: ss.samePriceSlots || true,
+            same_price_slots: ss.samePriceSlots || false,
             unified_slot_price: ss.unifiedSlotPrice || 0,
             goals: goalSnapshot,
             is_complete: complete,
@@ -591,7 +590,7 @@
                 dustCost: 0,
                 miscCost: 0,
                 slotPrices: [],
-                samePriceSlots: true,
+                samePriceSlots: false,
                 unifiedSlotPrice: 0,
                 locked: false,
                 manuallyUnlocked: false,
@@ -631,6 +630,7 @@
                 // Initialise slot prices array
                 const slotCount = Math.max(0, (treasureMapInfo.max_hunters || 5) - 1);
                 ss.slotPrices = new Array(slotCount).fill(0);
+                ss.samePriceSlots = true;
             }
             ss.loaded = true;
         }
