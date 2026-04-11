@@ -1,5 +1,6 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
+// @version      1.1.2
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
