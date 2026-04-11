@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.0.0
+// @version      1.1.0
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
 // @match        https://www.mousehuntgame.com/*
 // @icon         https://cdn-icons-png.freepik.com/512/2144/2144838.png
-// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.0/scripts/utils.js
+// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/scripts/utils.js
 // @require      https://cdn.jsdelivr.net/npm/mousehunt-utils@1.10.5/mousehunt-utils.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js
 // @license      MIT
@@ -39,8 +39,8 @@
 
     // #region Stylesheets
 
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.0/stylesheets/main.css");
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.0/stylesheets/map-cost-estimator.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/stylesheets/main.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.1/stylesheets/map-cost-estimator.css");
 
     // #endregion
 
@@ -208,6 +208,9 @@
             if ((liveSlots[i] || 0) !== (savedSlots[i] || 0)) return true;
         }
 
+        if ((s.samePriceSlots || false) !== (saved.same_price_slots || false)) return true;
+        if ((s.unifiedSlotPrice || 0) !== (saved.unified_slot_price || 0)) return true;
+
         return false;
     }
 
@@ -243,6 +246,8 @@
             dust_cost: ss.dustCost || 0,
             misc_cost: ss.miscCost || 0,
             slot_prices: ss.slotPrices || [],
+            same_price_slots: ss.samePriceSlots || true,
+            unified_slot_price: ss.unifiedSlotPrice || 0,
             goals: goalSnapshot,
             is_complete: complete,
             is_locked: isLocked,
@@ -312,13 +317,17 @@
         refreshLogBtn.textContent = "↻ Refresh";
         refreshLogBtn.title = "Reload the maps log with the latest data";
         refreshLogBtn.addEventListener("click", () => {
-            const savedTop = popup.style.top || null;
-            const savedLeft = popup.style.left || null;
+            const rect = popup.getBoundingClientRect();
+            const savedTop = rect.top + "px";
+            const savedLeft = rect.left + "px";
             popup.remove();
             showMapsLog().then(() => {
                 const newPopup = document.getElementById("mce-log-popup");
-                if (newPopup && savedTop) newPopup.style.top = savedTop;
-                if (newPopup && savedLeft) { newPopup.style.left = savedLeft; newPopup.style.transform = "none"; }
+                if (newPopup) {
+                    newPopup.style.top = savedTop;
+                    newPopup.style.left = savedLeft;
+                    newPopup.style.transform = "none";
+                }
             });
         });
         titleRow.appendChild(refreshLogBtn);
@@ -354,7 +363,10 @@
 
                 const goalCost = (m.goals || []).reduce((s, g) => s + (g.price || 0), 0);
                 const totalCost = (m.map_cost || 0) + (m.dust_cost || 0) + (m.misc_cost || 0) + goalCost;
-                const slotIncome = (m.slot_prices || []).reduce((s, p) => s + (p || 0), 0);
+                const slotCount_m = Math.max(0, (m.max_hunters || 5) - 1);
+                const slotIncome = m.same_price_slots
+                    ? (m.unified_slot_price || 0) * slotCount_m
+                    : (m.slot_prices || []).reduce((s, p) => s + (p || 0), 0);
                 const profitLoss = slotIncome - totalCost;
                 const goalCount = (m.goals || []).length;
                 const caughtCount = (m.goals || []).filter(g => g.caught).length;
@@ -579,6 +591,8 @@
                 dustCost: 0,
                 miscCost: 0,
                 slotPrices: [],
+                samePriceSlots: true,
+                unifiedSlotPrice: 0,
                 locked: false,
                 manuallyUnlocked: false,
             };
@@ -594,6 +608,8 @@
                 ss.dustCost = savedMap.dust_cost || 0;
                 ss.miscCost = savedMap.misc_cost || 0;
                 ss.slotPrices = savedMap.slot_prices || [];
+                ss.samePriceSlots = savedMap.same_price_slots || false;
+                ss.unifiedSlotPrice = savedMap.unified_slot_price || 0;
                 ss.locked = savedMap.is_locked || false;
                 for (const g of (savedMap.goals || [])) {
                     ss.prices[`${g.model_type}_${g.unique_id}`] = g.price || 0;
@@ -652,18 +668,20 @@
                 );
                 if (!confirmed) return;
             }
-            // Capture current position before removing
-            const savedTop = popup.style.top || null;
-            const savedLeft = popup.style.left || null;
-            // Clear session state so next open re-fetches from DB
+            // Capture current rendered position (works whether dragged or not)
+            const rect = popup.getBoundingClientRect();
+            const savedTop = rect.top + "px";
+            const savedLeft = rect.left + "px";
             delete sessionState[mapId];
             popup.remove();
             estimatorPopup = null;
             await showCostEstimator(treasureMapInfo);
-            // Restore position if the popup had been dragged
             const newPopup = document.getElementById("mce-popup");
-            if (newPopup && savedTop) newPopup.style.top = savedTop;
-            if (newPopup && savedLeft) { newPopup.style.left = savedLeft; newPopup.style.transform = "none"; }
+            if (newPopup) {
+                newPopup.style.top = savedTop;
+                newPopup.style.left = savedLeft;
+                newPopup.style.transform = "none";
+            }
         });
         titleRow.appendChild(refreshBtn);
 
@@ -822,13 +840,31 @@
         const slotSection = document.createElement("div");
         slotSection.classList.add("mce-slot-section");
 
-        const slotTitle = document.createElement("div");
-        slotTitle.classList.add("mce-section-title");
-        slotTitle.textContent = `Slot Prices (${slotCount} slot${slotCount !== 1 ? "s" : ""})`;
-        slotSection.appendChild(slotTitle);
+        // Title row: label on left, checkbox on right
+        const slotTitleRow = document.createElement("div");
+        slotTitleRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d4b483;padding-bottom:2px;margin:10px 0 5px 0;";
 
+        const slotTitle = document.createElement("div");
+        slotTitle.style.cssText = "font-size:0.95em;font-weight:bold;color:#5a3200;";
+        slotTitle.textContent = `Slot Prices (${slotCount} slot${slotCount !== 1 ? "s" : ""})`;
+        slotTitleRow.appendChild(slotTitle);
+
+        const checkLabel = document.createElement("label");
+        checkLabel.style.cssText = "display:flex;align-items:center;gap:5px;font-size:0.88em;color:#5a3200;cursor:pointer;user-select:none;font-weight:normal;";
+        const samePriceCheckbox = document.createElement("input");
+        samePriceCheckbox.type = "checkbox";
+        samePriceCheckbox.checked = ss.samePriceSlots;
+        samePriceCheckbox.disabled = isLocked;
+        checkLabel.appendChild(samePriceCheckbox);
+        checkLabel.appendChild(document.createTextNode("Same price slots"));
+        slotTitleRow.appendChild(checkLabel);
+
+        slotSection.appendChild(slotTitleRow);
+
+        // Individual slots row (shown when checkbox is unchecked)
         const slotRow = document.createElement("div");
         slotRow.classList.add("mce-slot-row");
+        slotRow.style.display = ss.samePriceSlots ? "none" : "";
 
         const slotInputs = [];
         for (let i = 0; i < slotCount; i++) {
@@ -848,6 +884,34 @@
             slotInputs.push(inp);
         }
         slotSection.appendChild(slotRow);
+
+        // Unified slot row (shown when checkbox is checked)
+        const unifiedRow = document.createElement("div");
+        unifiedRow.classList.add("mce-slot-row");
+        unifiedRow.style.display = ss.samePriceSlots ? "" : "none";
+
+        const unifiedLbl = document.createElement("label");
+        unifiedLbl.textContent = "Slot Price:";
+        const unifiedInp = document.createElement("input");
+        unifiedInp.type = "number";
+        unifiedInp.min = "0";
+        unifiedInp.value = ss.unifiedSlotPrice || 0;
+        unifiedInp.disabled = isLocked;
+        unifiedInp.addEventListener("input", () => {
+            ss.unifiedSlotPrice = Number(unifiedInp.value) || 0;
+            updateProfitLoss();
+        });
+        unifiedLbl.appendChild(unifiedInp);
+        unifiedRow.appendChild(unifiedLbl);
+        slotSection.appendChild(unifiedRow);
+
+        // Toggle between modes on checkbox change
+        samePriceCheckbox.addEventListener("change", () => {
+            ss.samePriceSlots = samePriceCheckbox.checked;
+            slotRow.style.display = samePriceCheckbox.checked ? "none" : "";
+            unifiedRow.style.display = samePriceCheckbox.checked ? "" : "none";
+            updateProfitLoss();
+        });
 
         // Profit / Loss bar
         const profitBar = document.createElement("div");
@@ -886,6 +950,9 @@
         }
 
         function getSlotIncome() {
+            if (ss.samePriceSlots) {
+                return (ss.unifiedSlotPrice || 0) * slotCount;
+            }
             return (ss.slotPrices || []).reduce((a, b) => a + (b || 0), 0);
         }
 
@@ -963,15 +1030,19 @@
             }
 
             // Capture position before rebuild
-            const savedTop = popup.style.top || null;
-            const savedLeft = popup.style.left || null;
+            const rect = popup.getBoundingClientRect();
+            const savedTop = rect.top + "px";
+            const savedLeft = rect.left + "px";
 
             popup.remove();
             estimatorPopup = null;
             await showCostEstimator(treasureMapInfo);
             const newPopup = document.getElementById("mce-popup");
-            if (newPopup && savedTop) newPopup.style.top = savedTop;
-            if (newPopup && savedLeft) { newPopup.style.left = savedLeft; newPopup.style.transform = "none"; }
+            if (newPopup) {
+                newPopup.style.top = savedTop;
+                newPopup.style.left = savedLeft;
+                newPopup.style.transform = "none";
+            }
         });
 
         // Maps Log
@@ -1051,12 +1122,16 @@
         refreshHistBtn.textContent = "↻ Refresh";
         refreshHistBtn.title = "Reload price history";
         refreshHistBtn.addEventListener("click", () => {
-            const curTop = popup.style.top || null;
-            const curLeft = popup.style.left || null;
+            const rect = popup.getBoundingClientRect();
+            const curTop = rect.top + "px";
+            const curLeft = rect.left + "px";
             showPriceHistory(goal).then(() => {
                 const newPopup = document.getElementById("mce-history-popup");
-                if (newPopup && curTop) newPopup.style.top = curTop;
-                if (newPopup && curLeft) { newPopup.style.left = curLeft; newPopup.style.transform = "none"; }
+                if (newPopup) {
+                    newPopup.style.top = curTop;
+                    newPopup.style.left = curLeft;
+                    newPopup.style.transform = "none";
+                }
             });
         });
         titleRow.appendChild(refreshHistBtn);
