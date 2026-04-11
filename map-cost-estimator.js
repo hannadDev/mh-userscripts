@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.1.2
+// @version      1.2.0
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -20,10 +20,14 @@
     const isDebug = false;
 
     const IDB_NAME = "mh-map-cost-estimator";
-    const IDB_VERSION = 1;
-    const STORE_MOUSE_PRICES = "mouse_prices";
-    const STORE_ITEM_PRICES = "item_prices";
-    const STORE_MAPS = "maps";
+    const IDB_VERSION = 2;
+    const STORE_MOUSE_PRICES    = "mouse_prices";
+    const STORE_ITEM_PRICES     = "item_prices";
+    const STORE_MAPS            = "maps";
+    const STORE_OTHER_PRICES    = "other_prices";      // RMD and future misc items; key: string id
+    const STORE_MAP_TYPE_PRICES = "map_type_prices";   // map purchase price history; key: map_type
+
+    const RMD_KEY = "rare_map_dust";
 
     const cachedMaps = {};
 
@@ -59,6 +63,10 @@
                     db.createObjectStore(STORE_ITEM_PRICES, { keyPath: "unique_id" });
                 if (!db.objectStoreNames.contains(STORE_MAPS))
                     db.createObjectStore(STORE_MAPS, { keyPath: "map_id" });
+                if (!db.objectStoreNames.contains(STORE_OTHER_PRICES))
+                    db.createObjectStore(STORE_OTHER_PRICES, { keyPath: "id" });
+                if (!db.objectStoreNames.contains(STORE_MAP_TYPE_PRICES))
+                    db.createObjectStore(STORE_MAP_TYPE_PRICES, { keyPath: "map_type" });
             };
         });
     }
@@ -108,6 +116,56 @@
         }
         record.entries.push({ price, date: new Date().toISOString() });
         await idbPut(storeName, record);
+    }
+
+    // #endregion
+
+    // #region Other prices helpers (RMD, etc.) and map type price helpers
+
+    /** Get latest price from other_prices store by string id, or null. */
+    async function getLatestOtherPrice(id) {
+        try {
+            const record = await idbGet(STORE_OTHER_PRICES, id);
+            if (!record || !record.entries || record.entries.length === 0) return null;
+            const sorted = [...record.entries].sort((a, b) => new Date(b.date) - new Date(a.date));
+            return sorted[0].price;
+        } catch { return null; }
+    }
+
+    /** Save a price entry to other_prices, skipping duplicates. */
+    async function saveOtherPrice(id, name, price) {
+        let record;
+        try { record = await idbGet(STORE_OTHER_PRICES, id); } catch { record = null; }
+        if (!record) record = { id, name, entries: [] };
+        if (record.entries.length > 0) {
+            const sorted = [...record.entries].sort((a, b) => new Date(b.date) - new Date(a.date));
+            if (sorted[0].price === price) return;
+        }
+        record.entries.push({ price, date: new Date().toISOString() });
+        await idbPut(STORE_OTHER_PRICES, record);
+    }
+
+    /** Get latest price from map_type_prices store by map_type, or null. */
+    async function getLatestMapTypePrice(mapType) {
+        try {
+            const record = await idbGet(STORE_MAP_TYPE_PRICES, mapType);
+            if (!record || !record.entries || record.entries.length === 0) return null;
+            const sorted = [...record.entries].sort((a, b) => new Date(b.date) - new Date(a.date));
+            return sorted[0].price;
+        } catch { return null; }
+    }
+
+    /** Save a price entry to map_type_prices, skipping duplicates. */
+    async function saveMapTypePrice(mapType, price) {
+        let record;
+        try { record = await idbGet(STORE_MAP_TYPE_PRICES, mapType); } catch { record = null; }
+        if (!record) record = { map_type: mapType, entries: [] };
+        if (record.entries.length > 0) {
+            const sorted = [...record.entries].sort((a, b) => new Date(b.date) - new Date(a.date));
+            if (sorted[0].price === price) return;
+        }
+        record.entries.push({ price, date: new Date().toISOString() });
+        await idbPut(STORE_MAP_TYPE_PRICES, record);
     }
 
     // #endregion
@@ -691,7 +749,19 @@
         // Subtitle
         const subtitle = document.createElement("div");
         subtitle.classList.add("mce-subtitle");
-        subtitle.textContent = treasureMapInfo.name || treasureMapInfo.map_type;
+
+        const mapNameLink = document.createElement("button");
+        mapNameLink.textContent = treasureMapInfo.name || treasureMapInfo.map_type;
+        mapNameLink.title = "Click to view map price history";
+        mapNameLink.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;";
+        mapNameLink.addEventListener("click", () => showPriceHistory({
+            name:      treasureMapInfo.name || treasureMapInfo.map_type,
+            id:        treasureMapInfo.map_type,
+            type:      "Map Cost",
+            storeName: STORE_MAP_TYPE_PRICES,
+            dbKey:     treasureMapInfo.map_type,
+        }));
+        subtitle.appendChild(mapNameLink);
 
         const mapTypeLabel = (treasureMapInfo.goals.item.length > 0) ? "Item" : "Mouse";
         const typeBadge = document.createElement("span");
@@ -722,31 +792,129 @@
         const overheadRow = document.createElement("div");
         overheadRow.classList.add("mce-overhead-row");
 
-        function makeOverheadInput(labelText, id, value) {
-            const lbl = document.createElement("label");
-            lbl.textContent = labelText;
-            const inp = document.createElement("input");
-            inp.type = "number";
-            inp.min = "0";
-            inp.id = id;
-            inp.value = value;
-            inp.disabled = isLocked;
-            lbl.appendChild(inp);
-            return { lbl, inp };
+        // Pre-fetch latest DB prices for map cost and RMD so save buttons can
+        // compare against them without a DB hit on every keystroke.
+        const dbMapCostLatest = await getLatestMapTypePrice(treasureMapInfo.map_type);
+        const dbRmdLatest     = await getLatestOtherPrice(RMD_KEY);
+
+        function makeOverheadSaveBtn(getLatest, onSave) {
+            const btn = document.createElement("button");
+            btn.title = "Save this price";
+            btn.style.cssText = "display:none;margin-left:4px;padding:1px 6px;border-radius:3px;border:1px solid #8a6200;background:#b8860b;color:#fff;font-size:0.85em;cursor:pointer;font-family:'Georgia',serif;vertical-align:middle;";
+            btn.textContent = "↑";
+            btn.addEventListener("mouseenter", () => { btn.style.background = "#8a6200"; });
+            btn.addEventListener("mouseleave", () => { btn.style.background = "#b8860b"; });
+            btn.addEventListener("click", async () => {
+                btn.textContent = "…";
+                btn.disabled = true;
+                await onSave();
+                btn.textContent = "✔";
+                btn.style.background = "#3a8a3a";
+                btn.style.borderColor = "#2a6a2a";
+                setTimeout(() => {
+                    btn.style.display = "none";
+                    btn.textContent = "↑";
+                    btn.style.background = "#b8860b";
+                    btn.style.borderColor = "#8a6200";
+                    btn.disabled = false;
+                }, 1200);
+            });
+            return btn;
         }
 
-        const { lbl: mapCostLbl, inp: mapCostInput } = makeOverheadInput("Map purchase price:", "mce-input-mapcost", ss.mapCost);
-        overheadRow.appendChild(mapCostLbl);
+        // Map Cost
+        const mapCostWrapper = document.createElement("span");
+        mapCostWrapper.style.cssText = "display:flex;align-items:center;gap:0;";
+        const mapCostLbl = document.createElement("label");
+        mapCostLbl.style.cssText = "display:flex;align-items:center;gap:6px;font-size:0.93em;color:#3a2200;";
+        mapCostLbl.textContent = "Map Cost:";
+        const mapCostInput = document.createElement("input");
+        mapCostInput.type = "number"; mapCostInput.min = "0";
+        mapCostInput.id = "mce-input-mapcost";
+        mapCostInput.value = ss.mapCost;
+        mapCostInput.disabled = isLocked;
+        mapCostLbl.appendChild(mapCostInput);
+        mapCostWrapper.appendChild(mapCostLbl);
 
-        let dustCostInput = null;
-        if (isUpgraded) {
-            const { lbl, inp } = makeOverheadInput("Rare Map Dust cost:", "mce-input-dustcost", ss.dustCost);
-            dustCostInput = inp;
-            overheadRow.appendChild(lbl);
-        }
+        let dbMapCostCurrent = dbMapCostLatest; // local cache updated on save
+        const mapCostSaveBtn = makeOverheadSaveBtn(
+            () => dbMapCostCurrent,
+            async () => {
+                const price = Number(mapCostInput.value) || 0;
+                await saveMapTypePrice(treasureMapInfo.map_type, price);
+                dbMapCostCurrent = price;
+            }
+        );
+        const syncMapCostBtn = () => {
+            if (isLocked) { mapCostSaveBtn.style.display = "none"; return; }
+            const cur = Number(mapCostInput.value) || 0;
+            mapCostSaveBtn.style.display = (dbMapCostCurrent === null || cur !== dbMapCostCurrent) ? "inline" : "none";
+        };
+        mapCostInput.addEventListener("input", () => { ss.mapCost = Number(mapCostInput.value) || 0; syncMapCostBtn(); updateTotal(); });
+        mapCostWrapper.appendChild(mapCostSaveBtn);
+        overheadRow.appendChild(mapCostWrapper);
+        syncMapCostBtn();
 
-        const { lbl: miscCostLbl, inp: miscCostInput } = makeOverheadInput("Miscellaneous:", "mce-input-misccost", ss.miscCost);
-        overheadRow.appendChild(miscCostLbl);
+        // RMD Cost (always shown, not conditional on is_upgraded)
+        const rmdWrapper = document.createElement("span");
+        rmdWrapper.style.cssText = "display:flex;align-items:center;gap:0;";
+        const rmdLbl = document.createElement("label");
+        rmdLbl.style.cssText = "display:flex;align-items:center;gap:6px;font-size:0.93em;color:#3a2200;";
+
+        const rmdLblLink = document.createElement("button");
+        rmdLblLink.textContent = "RMD Cost:";
+        rmdLblLink.title = "Click to view RMD price history";
+        rmdLblLink.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;";
+        rmdLblLink.addEventListener("click", () => showPriceHistory({
+            name:      "Rare Map Dust",
+            id:        RMD_KEY,
+            type:      "Other",
+            storeName: STORE_OTHER_PRICES,
+            dbKey:     RMD_KEY,
+        }));
+        rmdLbl.appendChild(rmdLblLink);
+        const dustCostInput = document.createElement("input");
+        dustCostInput.type = "number"; dustCostInput.min = "0";
+        dustCostInput.id = "mce-input-dustcost";
+        dustCostInput.value = ss.dustCost;
+        dustCostInput.disabled = isLocked;
+        rmdLbl.appendChild(dustCostInput);
+        rmdWrapper.appendChild(rmdLbl);
+
+        let dbRmdCurrent = dbRmdLatest; // local cache updated on save
+        const rmdSaveBtn = makeOverheadSaveBtn(
+            () => dbRmdCurrent,
+            async () => {
+                const price = Number(dustCostInput.value) || 0;
+                await saveOtherPrice(RMD_KEY, "Rare Map Dust", price);
+                dbRmdCurrent = price;
+            }
+        );
+        const syncRmdBtn = () => {
+            if (isLocked) { rmdSaveBtn.style.display = "none"; return; }
+            const cur = Number(dustCostInput.value) || 0;
+            rmdSaveBtn.style.display = (dbRmdCurrent === null || cur !== dbRmdCurrent) ? "inline" : "none";
+        };
+        dustCostInput.addEventListener("input", () => { ss.dustCost = Number(dustCostInput.value) || 0; syncRmdBtn(); updateTotal(); });
+        rmdWrapper.appendChild(rmdSaveBtn);
+        overheadRow.appendChild(rmdWrapper);
+        syncRmdBtn();
+
+        // Misc Cost
+        const miscWrapper = document.createElement("span");
+        miscWrapper.style.cssText = "display:flex;align-items:center;gap:0;";
+        const miscCostLbl = document.createElement("label");
+        miscCostLbl.style.cssText = "display:flex;align-items:center;gap:6px;font-size:0.93em;color:#3a2200;";
+        miscCostLbl.textContent = "Misc. Cost:";
+        const miscCostInput = document.createElement("input");
+        miscCostInput.type = "number"; miscCostInput.min = "0";
+        miscCostInput.id = "mce-input-misccost";
+        miscCostInput.value = ss.miscCost;
+        miscCostInput.disabled = isLocked;
+        miscCostLbl.appendChild(miscCostInput);
+        miscCostInput.addEventListener("input", () => { ss.miscCost = Number(miscCostInput.value) || 0; updateTotal(); });
+        miscWrapper.appendChild(miscCostLbl);
+        overheadRow.appendChild(miscWrapper);
 
         popup.appendChild(overheadRow);
 
@@ -774,6 +942,15 @@
         table.appendChild(thead);
 
         const tbody = document.createElement("tbody");
+
+        // Pre-fetch the latest saved price for every goal from the prices DB so we
+        // can compare without hitting the DB on every keystroke. Keyed by goal key.
+        const dbPrices = {};
+        for (const goal of goals) {
+            const key = `${goal.model_type}_${goal.unique_id}`;
+            dbPrices[key] = await getLatestPrice(priceStoreName(goal.model_type), goal.unique_id) ?? null;
+        }
+
         for (const goal of goals) {
             const key = `${goal.model_type}_${goal.unique_id}`;
             const tr = document.createElement("tr");
@@ -784,7 +961,13 @@
             nameBtn.textContent = goal.name;
             nameBtn.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;text-align:left;";
             nameBtn.title = "Click to view price history";
-            nameBtn.addEventListener("click", () => showPriceHistory(goal));
+            nameBtn.addEventListener("click", () => showPriceHistory({
+                name:      goal.name,
+                id:        goal.unique_id,
+                type:      goal.model_type.charAt(0).toUpperCase() + goal.model_type.slice(1),
+                storeName: priceStoreName(goal.model_type),
+                dbKey:     goal.unique_id,
+            }));
             tdName.appendChild(nameBtn);
             tr.appendChild(tdName);
 
@@ -803,6 +986,7 @@
             tr.appendChild(tdHunter);
 
             const tdPrice = document.createElement("td");
+            tdPrice.style.whiteSpace = "nowrap";
             const priceInput = document.createElement("input");
             priceInput.type = "number";
             priceInput.min = "0";
@@ -812,11 +996,58 @@
             priceInput.dataset.uniqueId = goal.unique_id;
             priceInput.dataset.modelType = goal.model_type;
             priceInput.dataset.name = goal.name;
+
+            // Helper: show button only when current input differs from last DB price.
+            // dbPrices[key] === null means no entry exists yet — any non-zero value is unsaved.
+            const syncSaveBtnVisibility = () => {
+                const current  = Number(priceInput.value) || 0;
+                const dbLatest = dbPrices[key];
+                const differs  = dbLatest === null ? true : current !== dbLatest;
+                savePriceBtn.style.display = (!isLocked && differs) ? "inline" : "none";
+            };
+
+            // Per-goal save button
+            const savePriceBtn = document.createElement("button");
+            savePriceBtn.textContent = "↑";
+            savePriceBtn.title = "Save this price only";
+            savePriceBtn.style.cssText = "display:none;margin-left:4px;padding:1px 6px;border-radius:3px;border:1px solid #8a6200;background:#b8860b;color:#fff;font-size:0.85em;cursor:pointer;font-family:'Georgia',serif;";
+            savePriceBtn.addEventListener("mouseenter", () => { savePriceBtn.style.background = "#8a6200"; });
+            savePriceBtn.addEventListener("mouseleave", () => { savePriceBtn.style.background = "#b8860b"; });
+            savePriceBtn.addEventListener("click", async () => {
+                savePriceBtn.textContent = "…";
+                savePriceBtn.disabled = true;
+                const price = Number(priceInput.value) || 0;
+                await savePrice(
+                    priceStoreName(goal.model_type),
+                    goal.unique_id,
+                    goal.name,
+                    price
+                );
+                // Update our local cache so future edits compare against the new saved value
+                dbPrices[key] = price;
+                savePriceBtn.textContent = "✔";
+                savePriceBtn.style.background = "#3a8a3a";
+                savePriceBtn.style.borderColor = "#2a6a2a";
+                setTimeout(() => {
+                    savePriceBtn.style.display = "none";
+                    savePriceBtn.textContent = "↑";
+                    savePriceBtn.style.background = "#b8860b";
+                    savePriceBtn.style.borderColor = "#8a6200";
+                    savePriceBtn.disabled = false;
+                }, 1200);
+            });
+
             priceInput.addEventListener("input", () => {
                 ss.prices[key] = Number(priceInput.value) || 0;
+                syncSaveBtnVisibility();
                 updateTotal();
             });
+
+            // Show button immediately on load if session price already differs from DB
+            syncSaveBtnVisibility();
+
             tdPrice.appendChild(priceInput);
+            tdPrice.appendChild(savePriceBtn);
             tr.appendChild(tdPrice);
 
             tbody.appendChild(tr);
@@ -929,21 +1160,7 @@
 
         popup.appendChild(slotSection);
 
-        // ── Overhead input listeners ─────────────────────────────────────────
-        mapCostInput.addEventListener("input", () => {
-            ss.mapCost = Number(mapCostInput.value) || 0;
-            updateTotal();
-        });
-        if (dustCostInput) {
-            dustCostInput.addEventListener("input", () => {
-                ss.dustCost = Number(dustCostInput.value) || 0;
-                updateTotal();
-            });
-        }
-        miscCostInput.addEventListener("input", () => {
-            ss.miscCost = Number(miscCostInput.value) || 0;
-            updateTotal();
-        });
+        // (overhead input listeners are wired inline in the overhead section above)
 
         function getTotal() {
             const goalSum = Object.values(ss.prices).reduce((a, b) => a + (b || 0), 0);
@@ -983,15 +1200,36 @@
         updatePricesBtn.addEventListener("click", async () => {
             updatePricesBtn.disabled = true;
             updatePricesBtn.textContent = "Saving…";
+
+            // Save map cost to map_type_prices
+            const mapCostPrice = Number(mapCostInput.value) || 0;
+            await saveMapTypePrice(treasureMapInfo.map_type, mapCostPrice);
+            dbMapCostCurrent = mapCostPrice;
+            mapCostSaveBtn.style.display = "none";
+
+            // Save RMD cost to other_prices
+            const rmdPrice = Number(dustCostInput.value) || 0;
+            await saveOtherPrice(RMD_KEY, "Rare Map Dust", rmdPrice);
+            dbRmdCurrent = rmdPrice;
+            rmdSaveBtn.style.display = "none";
+
+            // Save all goal prices
             const inputs = popup.querySelectorAll("input[data-key]");
             for (const inp of inputs) {
+                const price = Number(inp.value) || 0;
                 await savePrice(
                     priceStoreName(inp.dataset.modelType),
                     Number(inp.dataset.uniqueId),
                     inp.dataset.name,
-                    Number(inp.value) || 0
+                    price
                 );
+                // Keep local cache in sync so the per-goal buttons hide correctly
+                dbPrices[inp.dataset.key] = price;
             }
+            // Hide all per-goal save buttons since everything is now saved
+            popup.querySelectorAll("td button[title='Save this price only']").forEach(btn => {
+                btn.style.display = "none";
+            });
             updatePricesBtn.textContent = "✔ Prices Updated";
             setTimeout(() => {
                 updatePricesBtn.disabled = false;
@@ -1063,6 +1301,8 @@
                     "You have unsaved changes on this map. Are you sure you want to close without saving?"
                 );
                 if (!confirmed) return;
+                // Discard confirmed — wipe session state so next open reloads from DB
+                delete sessionState[mapId];
             }
             popup.remove();
             estimatorPopup = null;
@@ -1077,7 +1317,15 @@
 
     // #region Price history popup
 
-    async function showPriceHistory(goal) {
+    async function showPriceHistory(descriptor) {
+        // descriptor: { name, id, type, storeName, dbKey }
+        // For goals:  { name: goal.name, id: goal.unique_id, type: "Mouse"/"Item",
+        //               storeName: priceStoreName(goal.model_type), dbKey: goal.unique_id }
+        // For map cost: { name, id: map_type, type: "Map Cost",
+        //               storeName: STORE_MAP_TYPE_PRICES, dbKey: map_type }
+        // For RMD:    { name: "Rare Map Dust", id: RMD_KEY, type: "Other",
+        //               storeName: STORE_OTHER_PRICES, dbKey: RMD_KEY }
+
         // Single-instance: reuse existing popup position if open
         const existingPopup = document.getElementById("mce-history-popup");
         let savedTop = null;
@@ -1085,7 +1333,6 @@
         if (existingPopup) {
             savedTop = existingPopup.style.top || null;
             savedLeft = existingPopup.style.left || null;
-            // Destroy any existing Chart.js instance to free canvas
             if (existingPopup._chartInstance) {
                 existingPopup._chartInstance.destroy();
                 existingPopup._chartInstance = null;
@@ -1094,9 +1341,8 @@
         }
         historyPopup = null;
 
-        const storeName = priceStoreName(goal.model_type);
         let record;
-        try { record = await idbGet(storeName, goal.unique_id); } catch { record = null; }
+        try { record = await idbGet(descriptor.storeName, descriptor.dbKey); } catch { record = null; }
         const entries = record?.entries
             ? [...record.entries].sort((a, b) => new Date(b.date) - new Date(a.date))
             : [];
@@ -1126,7 +1372,7 @@
             const rect = popup.getBoundingClientRect();
             const curTop = rect.top + "px";
             const curLeft = rect.left + "px";
-            showPriceHistory(goal).then(() => {
+            showPriceHistory(descriptor).then(() => {
                 const newPopup = document.getElementById("mce-history-popup");
                 if (newPopup) {
                     newPopup.style.top = curTop;
@@ -1142,9 +1388,9 @@
         const meta = document.createElement("div");
         meta.classList.add("mce-hist-meta");
         meta.innerHTML =
-            `<span><strong>Name:</strong> ${goal.name}</span>` +
-            `<span><strong>ID:</strong> ${goal.unique_id}</span>` +
-            `<span><strong>Type:</strong> ${goal.model_type.charAt(0).toUpperCase() + goal.model_type.slice(1)}</span>` +
+            `<span><strong>Name:</strong> ${descriptor.name}</span>` +
+            `<span><strong>ID:</strong> ${descriptor.id}</span>` +
+            `<span><strong>Type:</strong> ${descriptor.type}</span>` +
             `<span><strong>Entries:</strong> ${entries.length}</span>`;
         popup.appendChild(meta);
 
@@ -1198,10 +1444,10 @@
                     delBtn.title = "Delete this price entry";
                     delBtn.addEventListener("click", async () => {
                         let rec;
-                        try { rec = await idbGet(storeName, goal.unique_id); } catch { rec = null; }
+                        try { rec = await idbGet(descriptor.storeName, descriptor.dbKey); } catch { rec = null; }
                         if (!rec) return;
                         rec.entries = rec.entries.filter(e => e.date !== entry.date || e.price !== entry.price);
-                        await idbPut(storeName, rec);
+                        await idbPut(descriptor.storeName, rec);
                         // Re-render table and chart with updated entries
                         renderTableRows(rec.entries);
                         renderChart(rec.entries);

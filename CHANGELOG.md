@@ -1,5 +1,9 @@
 __Map Cost Estimator__
 
+v1.2.0
+- Added historic data for maps and RMD prices
+- Added individual price update button for each item
+
 v1.1.2
 - Fixed initial values of samePriceSlots
 
