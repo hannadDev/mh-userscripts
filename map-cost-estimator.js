@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.2.0
+// @version      1.3.0
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -277,15 +277,21 @@
     // #region Save map helper
 
     async function saveMap(mapId, treasureMapInfo, goals, ss) {
-        const goalSnapshot = goals.map(g => ({
-            unique_id: g.unique_id,
-            model_type: g.model_type,
-            name: g.name,
-            type: g.type,
-            price: ss.prices[`${g.model_type}_${g.unique_id}`] || 0,
-            caught: g.caught,
-            catcher: g.catcher,
-        }));
+        const goalSnapshot = goals.map(g => {
+            const key    = `${g.model_type}_${g.unique_id}`;
+            const status = ss.goalStatus[key] || { invited: false, paid: false };
+            return {
+                unique_id:  g.unique_id,
+                model_type: g.model_type,
+                name:       g.name,
+                type:       g.type,
+                price:      ss.prices[key] || 0,
+                caught:     g.caught,
+                catcher:    g.catcher,
+                invited:    status.invited,
+                paid:       status.paid,
+            };
+        });
 
         const complete = isMapComplete(treasureMapInfo, goals);
 
@@ -651,6 +657,7 @@
                 slotPrices: [],
                 samePriceSlots: false,
                 unifiedSlotPrice: 0,
+                goalStatus: {},   // key -> { invited: bool, paid: bool }
                 locked: false,
                 manuallyUnlocked: false,
             };
@@ -671,6 +678,10 @@
                 ss.locked = savedMap.is_locked || false;
                 for (const g of (savedMap.goals || [])) {
                     ss.prices[`${g.model_type}_${g.unique_id}`] = g.price || 0;
+                    ss.goalStatus[`${g.model_type}_${g.unique_id}`] = {
+                        invited: g.invited || false,
+                        paid:    g.paid    || false,
+                    };
                 }
 
                 // Auto-save if goal state changed since last save
@@ -933,7 +944,7 @@
 
         const thead = document.createElement("thead");
         const headRow = document.createElement("tr");
-        for (const h of ["Goal Name", "Caught By", "Price (SB+)"]) {
+        for (const h of ["Goal Name", "Caught By", "Price (SB+)", "Status"]) {
             const th = document.createElement("th");
             th.textContent = h;
             headRow.appendChild(th);
@@ -1049,6 +1060,68 @@
             tdPrice.appendChild(priceInput);
             tdPrice.appendChild(savePriceBtn);
             tr.appendChild(tdPrice);
+
+            // ── Status cell: Invited + Paid toggles ──────────────────────────
+            const statusKey    = key;
+            if (!ss.goalStatus[statusKey]) ss.goalStatus[statusKey] = { invited: false, paid: false };
+            const goalSt       = ss.goalStatus[statusKey];
+
+            const tdStatus = document.createElement("td");
+            tdStatus.style.whiteSpace = "nowrap";
+
+            const makeToggleBtn = (emoji, activeTitle, inactiveTitle, activeColor, activeBorder) => {
+                const btn = document.createElement("button");
+                btn.style.cssText = `padding:2px 7px;border-radius:3px;font-size:0.88em;cursor:pointer;font-family:'Georgia',serif;border:1px solid #b8a070;background:#e8d5a3;color:#3a2200;transition:background 0.12s;`;
+                btn.dataset.emoji = emoji;
+                const refresh = (active) => {
+                    btn.title      = active ? activeTitle : inactiveTitle;
+                    btn.textContent = emoji;
+                    btn.style.background   = active ? activeColor  : "#e8d5a3";
+                    btn.style.borderColor  = active ? activeBorder : "#b8a070";
+                    btn.style.color        = active ? "#fff"       : "#3a2200";
+                    btn.style.opacity      = isLocked ? "0.6" : "1";
+                    btn.disabled           = isLocked;
+                };
+                return { btn, refresh };
+            };
+
+            const { btn: invitedBtn, refresh: refreshInvited } = makeToggleBtn(
+                "👤", "Invited (click to undo)", "Not invited (click to invite)", "#3a7abd", "#2a5a9a"
+            );
+            const { btn: paidBtn,    refresh: refreshPaid    } = makeToggleBtn(
+                "💰", "Paid (click to undo)",    "Not paid (click to mark paid)", "#3a8a3a", "#2a6a2a"
+            );
+
+            refreshInvited(goalSt.invited);
+            refreshPaid(goalSt.paid);
+
+            // Invited toggle
+            invitedBtn.addEventListener("click", () => {
+                goalSt.invited = !goalSt.invited;
+                // Uninviting also clears paid
+                if (!goalSt.invited) goalSt.paid = false;
+                refreshInvited(goalSt.invited);
+                refreshPaid(goalSt.paid);
+                // Paid is only enabled when invited
+                paidBtn.disabled = isLocked || !goalSt.invited;
+                paidBtn.style.opacity = (isLocked || !goalSt.invited) ? "0.4" : "1";
+            });
+
+            // Paid toggle — only active when invited
+            paidBtn.addEventListener("click", () => {
+                if (!goalSt.invited) return;
+                goalSt.paid = !goalSt.paid;
+                refreshPaid(goalSt.paid);
+            });
+
+            // Reflect invited state on initial render for paid button
+            paidBtn.disabled    = isLocked || !goalSt.invited;
+            paidBtn.style.opacity = (isLocked || !goalSt.invited) ? "0.4" : "1";
+
+            tdStatus.appendChild(invitedBtn);
+            tdStatus.appendChild(document.createTextNode(" "));
+            tdStatus.appendChild(paidBtn);
+            tr.appendChild(tdStatus);
 
             tbody.appendChild(tr);
         }

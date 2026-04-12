@@ -1,5 +1,8 @@
 __Map Cost Estimator__
 
+v1.3.0
+- Added status to map goals which includes invited and paid
+
 v1.2.0
 - Added historic data for maps and RMD prices
 - Added individual price update button for each item
