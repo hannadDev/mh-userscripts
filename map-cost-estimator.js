@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.3.0
+// @version      1.4.0
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -21,10 +21,10 @@
 
     const IDB_NAME = "mh-map-cost-estimator";
     const IDB_VERSION = 2;
-    const STORE_MOUSE_PRICES    = "mouse_prices";
-    const STORE_ITEM_PRICES     = "item_prices";
-    const STORE_MAPS            = "maps";
-    const STORE_OTHER_PRICES    = "other_prices";      // RMD and future misc items; key: string id
+    const STORE_MOUSE_PRICES = "mouse_prices";
+    const STORE_ITEM_PRICES = "item_prices";
+    const STORE_MAPS = "maps";
+    const STORE_OTHER_PRICES = "other_prices";      // RMD and future misc items; key: string id
     const STORE_MAP_TYPE_PRICES = "map_type_prices";   // map purchase price history; key: map_type
 
     const RMD_KEY = "rare_map_dust";
@@ -269,6 +269,16 @@
         if ((s.samePriceSlots || false) !== (saved.same_price_slots || false)) return true;
         if ((s.unifiedSlotPrice || 0) !== (saved.unified_slot_price || 0)) return true;
 
+        // Check goal status (invited, paid) and reservations
+        for (const goal of (saved.goals || [])) {
+            const key = `${goal.model_type}_${goal.unique_id}`;
+            const liveStatus = s.goalStatus[key] || { invited: false, paid: false };
+            if (liveStatus.invited !== (goal.invited || false)) return true;
+            if (liveStatus.paid !== (goal.paid || false)) return true;
+            const liveRes = s.goalReservations[key] || "";
+            if (liveRes !== (goal.reservation || "")) return true;
+        }
+
         return false;
     }
 
@@ -278,18 +288,19 @@
 
     async function saveMap(mapId, treasureMapInfo, goals, ss) {
         const goalSnapshot = goals.map(g => {
-            const key    = `${g.model_type}_${g.unique_id}`;
+            const key = `${g.model_type}_${g.unique_id}`;
             const status = ss.goalStatus[key] || { invited: false, paid: false };
             return {
-                unique_id:  g.unique_id,
+                unique_id: g.unique_id,
                 model_type: g.model_type,
-                name:       g.name,
-                type:       g.type,
-                price:      ss.prices[key] || 0,
-                caught:     g.caught,
-                catcher:    g.catcher,
-                invited:    status.invited,
-                paid:       status.paid,
+                name: g.name,
+                type: g.type,
+                price: ss.prices[key] || 0,
+                caught: g.caught,
+                catcher: g.catcher,
+                invited: status.invited,
+                paid: status.paid,
+                reservation: g.caught ? "" : (ss.goalReservations[key] || ""),
             };
         });
 
@@ -657,7 +668,8 @@
                 slotPrices: [],
                 samePriceSlots: false,
                 unifiedSlotPrice: 0,
-                goalStatus: {},   // key -> { invited: bool, paid: bool }
+                goalStatus: {},       // key -> { invited: bool, paid: bool }
+                goalReservations: {}, // key -> string (free-form hunter name/id)
                 locked: false,
                 manuallyUnlocked: false,
             };
@@ -677,11 +689,15 @@
                 ss.unifiedSlotPrice = savedMap.unified_slot_price || 0;
                 ss.locked = savedMap.is_locked || false;
                 for (const g of (savedMap.goals || [])) {
-                    ss.prices[`${g.model_type}_${g.unique_id}`] = g.price || 0;
-                    ss.goalStatus[`${g.model_type}_${g.unique_id}`] = {
+                    const gKey = `${g.model_type}_${g.unique_id}`;
+                    ss.prices[gKey] = g.price || 0;
+                    ss.goalStatus[gKey] = {
                         invited: g.invited || false,
-                        paid:    g.paid    || false,
+                        paid: g.paid || false,
                     };
+                    // Clear reservation if the goal is now caught (live data takes priority)
+                    const liveGoal = goals.find(lg => `${lg.model_type}_${lg.unique_id}` === gKey);
+                    ss.goalReservations[gKey] = (liveGoal?.caught) ? "" : (g.reservation || "");
                 }
 
                 // Auto-save if goal state changed since last save
@@ -766,11 +782,11 @@
         mapNameLink.title = "Click to view map price history";
         mapNameLink.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;";
         mapNameLink.addEventListener("click", () => showPriceHistory({
-            name:      treasureMapInfo.name || treasureMapInfo.map_type,
-            id:        treasureMapInfo.map_type,
-            type:      "Map Cost",
+            name: treasureMapInfo.name || treasureMapInfo.map_type,
+            id: treasureMapInfo.map_type,
+            type: "Map Cost",
             storeName: STORE_MAP_TYPE_PRICES,
-            dbKey:     treasureMapInfo.map_type,
+            dbKey: treasureMapInfo.map_type,
         }));
         subtitle.appendChild(mapNameLink);
 
@@ -806,7 +822,7 @@
         // Pre-fetch latest DB prices for map cost and RMD so save buttons can
         // compare against them without a DB hit on every keystroke.
         const dbMapCostLatest = await getLatestMapTypePrice(treasureMapInfo.map_type);
-        const dbRmdLatest     = await getLatestOtherPrice(RMD_KEY);
+        const dbRmdLatest = await getLatestOtherPrice(RMD_KEY);
 
         function makeOverheadSaveBtn(getLatest, onSave) {
             const btn = document.createElement("button");
@@ -861,7 +877,7 @@
             const cur = Number(mapCostInput.value) || 0;
             mapCostSaveBtn.style.display = (dbMapCostCurrent === null || cur !== dbMapCostCurrent) ? "inline" : "none";
         };
-        mapCostInput.addEventListener("input", () => { ss.mapCost = Number(mapCostInput.value) || 0; syncMapCostBtn(); updateTotal(); });
+        mapCostInput.addEventListener("input", () => { ss.mapCost = Number(mapCostInput.value) || 0; syncMapCostBtn(); updateTotal(); refreshSaveMapBtn(); });
         mapCostWrapper.appendChild(mapCostSaveBtn);
         overheadRow.appendChild(mapCostWrapper);
         syncMapCostBtn();
@@ -877,11 +893,11 @@
         rmdLblLink.title = "Click to view RMD price history";
         rmdLblLink.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;";
         rmdLblLink.addEventListener("click", () => showPriceHistory({
-            name:      "Rare Map Dust",
-            id:        RMD_KEY,
-            type:      "Other",
+            name: "Rare Map Dust",
+            id: RMD_KEY,
+            type: "Other",
             storeName: STORE_OTHER_PRICES,
-            dbKey:     RMD_KEY,
+            dbKey: RMD_KEY,
         }));
         rmdLbl.appendChild(rmdLblLink);
         const dustCostInput = document.createElement("input");
@@ -906,7 +922,7 @@
             const cur = Number(dustCostInput.value) || 0;
             rmdSaveBtn.style.display = (dbRmdCurrent === null || cur !== dbRmdCurrent) ? "inline" : "none";
         };
-        dustCostInput.addEventListener("input", () => { ss.dustCost = Number(dustCostInput.value) || 0; syncRmdBtn(); updateTotal(); });
+        dustCostInput.addEventListener("input", () => { ss.dustCost = Number(dustCostInput.value) || 0; syncRmdBtn(); updateTotal(); refreshSaveMapBtn(); });
         rmdWrapper.appendChild(rmdSaveBtn);
         overheadRow.appendChild(rmdWrapper);
         syncRmdBtn();
@@ -923,7 +939,7 @@
         miscCostInput.value = ss.miscCost;
         miscCostInput.disabled = isLocked;
         miscCostLbl.appendChild(miscCostInput);
-        miscCostInput.addEventListener("input", () => { ss.miscCost = Number(miscCostInput.value) || 0; updateTotal(); });
+        miscCostInput.addEventListener("input", () => { ss.miscCost = Number(miscCostInput.value) || 0; updateTotal(); refreshSaveMapBtn(); });
         miscWrapper.appendChild(miscCostLbl);
         overheadRow.appendChild(miscWrapper);
 
@@ -944,7 +960,7 @@
 
         const thead = document.createElement("thead");
         const headRow = document.createElement("tr");
-        for (const h of ["Goal Name", "Caught By", "Price (SB+)", "Status"]) {
+        for (const h of ["Goal Name", "Hunter", "Price (SB+)", "Status"]) {
             const th = document.createElement("th");
             th.textContent = h;
             headRow.appendChild(th);
@@ -973,11 +989,11 @@
             nameBtn.style.cssText = "background:none;border:none;padding:0;color:inherit;font-family:inherit;font-size:inherit;cursor:pointer;text-decoration:underline dotted;text-align:left;";
             nameBtn.title = "Click to view price history";
             nameBtn.addEventListener("click", () => showPriceHistory({
-                name:      goal.name,
-                id:        goal.unique_id,
-                type:      goal.model_type.charAt(0).toUpperCase() + goal.model_type.slice(1),
+                name: goal.name,
+                id: goal.unique_id,
+                type: goal.model_type.charAt(0).toUpperCase() + goal.model_type.slice(1),
                 storeName: priceStoreName(goal.model_type),
-                dbKey:     goal.unique_id,
+                dbKey: goal.unique_id,
             }));
             tdName.appendChild(nameBtn);
             tr.appendChild(tdName);
@@ -985,6 +1001,7 @@
             const tdHunter = document.createElement("td");
             tdHunter.classList.add("mce-td-hunter");
             if (goal.catcher) {
+                // Goal is caught — show hunter profile link
                 const a = document.createElement("a");
                 a.href = `https://www.mousehuntgame.com/profile.php?id=${goal.catcher.user_id}`;
                 a.target = "_blank";
@@ -992,7 +1009,104 @@
                 a.textContent = goal.catcher.name;
                 tdHunter.appendChild(a);
             } else {
-                tdHunter.textContent = "—";
+                // Goal is uncaught — show a reservation dropdown / input
+                if (!ss.goalReservations[key]) ss.goalReservations[key] = "";
+                const currentRes = ss.goalReservations[key];
+
+                const activeHunters = (treasureMapInfo.hunters || [])
+                    .filter(h => h.is_active)
+                    .map(h => ({ label: `${h.name.trim()} / ${h.user_id}`, value: `${h.name.trim()} / ${h.user_id}` }));
+
+                // A value is "custom" if it's non-empty and doesn't match any hunter label
+                const hunterValues = activeHunters.map(h => h.value);
+                const isCustom = currentRes !== "" && !hunterValues.includes(currentRes);
+                const sharedStyle = "padding:2px 4px;border:1px solid #c8a860;border-radius:3px;background:#fffdf5;color:#2c1a00;font-size:0.88em;font-family:'Georgia',serif;";
+
+                const resWrapper = document.createElement("span");
+                resWrapper.style.cssText = "display:inline-flex;align-items:center;gap:3px;";
+
+                // ── Dropdown (acts as a picker only — selecting always switches to input) ──
+                const resSelect = document.createElement("select");
+                resSelect.disabled = isLocked;
+                resSelect.style.cssText = sharedStyle + "max-width:120px;cursor:pointer;";
+
+                const blankOpt = document.createElement("option");
+                blankOpt.value = ""; blankOpt.textContent = "Reserve…";
+                resSelect.appendChild(blankOpt);
+
+                for (const hunter of activeHunters) {
+                    const opt = document.createElement("option");
+                    opt.value = hunter.value;
+                    opt.textContent = hunter.label;
+                    resSelect.appendChild(opt);
+                }
+
+                const otherOpt = document.createElement("option");
+                otherOpt.value = "__other__"; otherOpt.textContent = "Other…";
+                resSelect.appendChild(otherOpt);
+
+                // ── Text input (shown after any selection or for existing custom values) ──
+                const resCustomInput = document.createElement("input");
+                resCustomInput.type = "text";
+                resCustomInput.placeholder = "Enter name…";
+                resCustomInput.disabled = isLocked;
+                resCustomInput.style.cssText = sharedStyle + "width:130px;";
+
+                // Back-to-dropdown button
+                const resBackBtn = document.createElement("button");
+                resBackBtn.textContent = "×";
+                resBackBtn.title = "Back to list";
+                resBackBtn.style.cssText = "padding:1px 5px;border-radius:3px;border:1px solid #b8a070;background:#e8d5a3;color:#3a2200;font-size:0.85em;cursor:pointer;font-family:'Georgia',serif;line-height:1;";
+
+                const showInput = (value) => {
+                    resSelect.style.display = "none";
+                    resCustomInput.style.display = "inline";
+                    resBackBtn.style.display = "inline";
+                    resCustomInput.value = value;
+                    ss.goalReservations[key] = value;
+                    refreshSaveMapBtn();
+                };
+
+                const showDropdown = () => {
+                    resCustomInput.style.display = "none";
+                    resBackBtn.style.display = "none";
+                    resSelect.style.display = "inline";
+                    resSelect.value = "";
+                    ss.goalReservations[key] = "";
+                    refreshSaveMapBtn();
+                };
+
+                // Initialise: show input if there's already a value, dropdown if empty
+                if (currentRes !== "") {
+                    resSelect.style.display = "none";
+                    resCustomInput.style.display = "inline";
+                    resBackBtn.style.display = "inline";
+                    resCustomInput.value = currentRes;
+                } else {
+                    resCustomInput.style.display = "none";
+                    resBackBtn.style.display = "none";
+                }
+
+                // Selecting any hunter option or "Other…" switches to input mode
+                resSelect.addEventListener("change", () => {
+                    if (resSelect.value === "__other__") {
+                        showInput("");
+                    } else if (resSelect.value !== "") {
+                        showInput(resSelect.value);
+                    }
+                });
+
+                resCustomInput.addEventListener("input", () => {
+                    ss.goalReservations[key] = resCustomInput.value;
+                    refreshSaveMapBtn();
+                });
+
+                resBackBtn.addEventListener("click", () => showDropdown());
+
+                resWrapper.appendChild(resSelect);
+                resWrapper.appendChild(resCustomInput);
+                resWrapper.appendChild(resBackBtn);
+                tdHunter.appendChild(resWrapper);
             }
             tr.appendChild(tdHunter);
 
@@ -1011,9 +1125,9 @@
             // Helper: show button only when current input differs from last DB price.
             // dbPrices[key] === null means no entry exists yet — any non-zero value is unsaved.
             const syncSaveBtnVisibility = () => {
-                const current  = Number(priceInput.value) || 0;
+                const current = Number(priceInput.value) || 0;
                 const dbLatest = dbPrices[key];
-                const differs  = dbLatest === null ? true : current !== dbLatest;
+                const differs = dbLatest === null ? true : current !== dbLatest;
                 savePriceBtn.style.display = (!isLocked && differs) ? "inline" : "none";
             };
 
@@ -1052,6 +1166,7 @@
                 ss.prices[key] = Number(priceInput.value) || 0;
                 syncSaveBtnVisibility();
                 updateTotal();
+                refreshSaveMapBtn();
             });
 
             // Show button immediately on load if session price already differs from DB
@@ -1062,9 +1177,9 @@
             tr.appendChild(tdPrice);
 
             // ── Status cell: Invited + Paid toggles ──────────────────────────
-            const statusKey    = key;
+            const statusKey = key;
             if (!ss.goalStatus[statusKey]) ss.goalStatus[statusKey] = { invited: false, paid: false };
-            const goalSt       = ss.goalStatus[statusKey];
+            const goalSt = ss.goalStatus[statusKey];
 
             const tdStatus = document.createElement("td");
             tdStatus.style.whiteSpace = "nowrap";
@@ -1074,13 +1189,13 @@
                 btn.style.cssText = `padding:2px 7px;border-radius:3px;font-size:0.88em;cursor:pointer;font-family:'Georgia',serif;border:1px solid #b8a070;background:#e8d5a3;color:#3a2200;transition:background 0.12s;`;
                 btn.dataset.emoji = emoji;
                 const refresh = (active) => {
-                    btn.title      = active ? activeTitle : inactiveTitle;
+                    btn.title = active ? activeTitle : inactiveTitle;
                     btn.textContent = emoji;
-                    btn.style.background   = active ? activeColor  : "#e8d5a3";
-                    btn.style.borderColor  = active ? activeBorder : "#b8a070";
-                    btn.style.color        = active ? "#fff"       : "#3a2200";
-                    btn.style.opacity      = isLocked ? "0.6" : "1";
-                    btn.disabled           = isLocked;
+                    btn.style.background = active ? activeColor : "#e8d5a3";
+                    btn.style.borderColor = active ? activeBorder : "#b8a070";
+                    btn.style.color = active ? "#fff" : "#3a2200";
+                    btn.style.opacity = isLocked ? "0.6" : "1";
+                    btn.disabled = isLocked;
                 };
                 return { btn, refresh };
             };
@@ -1088,8 +1203,8 @@
             const { btn: invitedBtn, refresh: refreshInvited } = makeToggleBtn(
                 "👤", "Invited (click to undo)", "Not invited (click to invite)", "#3a7abd", "#2a5a9a"
             );
-            const { btn: paidBtn,    refresh: refreshPaid    } = makeToggleBtn(
-                "💰", "Paid (click to undo)",    "Not paid (click to mark paid)", "#3a8a3a", "#2a6a2a"
+            const { btn: paidBtn, refresh: refreshPaid } = makeToggleBtn(
+                "💰", "Paid (click to undo)", "Not paid (click to mark paid)", "#3a8a3a", "#2a6a2a"
             );
 
             refreshInvited(goalSt.invited);
@@ -1098,13 +1213,12 @@
             // Invited toggle
             invitedBtn.addEventListener("click", () => {
                 goalSt.invited = !goalSt.invited;
-                // Uninviting also clears paid
                 if (!goalSt.invited) goalSt.paid = false;
                 refreshInvited(goalSt.invited);
                 refreshPaid(goalSt.paid);
-                // Paid is only enabled when invited
                 paidBtn.disabled = isLocked || !goalSt.invited;
                 paidBtn.style.opacity = (isLocked || !goalSt.invited) ? "0.4" : "1";
+                refreshSaveMapBtn();
             });
 
             // Paid toggle — only active when invited
@@ -1112,10 +1226,11 @@
                 if (!goalSt.invited) return;
                 goalSt.paid = !goalSt.paid;
                 refreshPaid(goalSt.paid);
+                refreshSaveMapBtn();
             });
 
             // Reflect invited state on initial render for paid button
-            paidBtn.disabled    = isLocked || !goalSt.invited;
+            paidBtn.disabled = isLocked || !goalSt.invited;
             paidBtn.style.opacity = (isLocked || !goalSt.invited) ? "0.4" : "1";
 
             tdStatus.appendChild(invitedBtn);
@@ -1183,6 +1298,7 @@
             inp.addEventListener("input", () => {
                 ss.slotPrices[i] = Number(inp.value) || 0;
                 updateProfitLoss();
+                refreshSaveMapBtn();
             });
             lbl.appendChild(inp);
             slotRow.appendChild(lbl);
@@ -1205,6 +1321,7 @@
         unifiedInp.addEventListener("input", () => {
             ss.unifiedSlotPrice = Number(unifiedInp.value) || 0;
             updateProfitLoss();
+            refreshSaveMapBtn();
         });
         unifiedLbl.appendChild(unifiedInp);
         unifiedRow.appendChild(unifiedLbl);
@@ -1216,6 +1333,7 @@
             slotRow.style.display = samePriceCheckbox.checked ? "none" : "";
             unifiedRow.style.display = samePriceCheckbox.checked ? "" : "none";
             updateProfitLoss();
+            refreshSaveMapBtn();
         });
 
         // Profit / Loss bar
@@ -1313,14 +1431,24 @@
         // Save Map (hidden when locked)
         const saveMapBtn = document.createElement("button");
         saveMapBtn.classList.add("mce-btn", "mce-btn-primary");
-        saveMapBtn.textContent = "Save Map";
         saveMapBtn.title = "Save this map and its costs to the maps log";
         saveMapBtn.style.display = isLocked ? "none" : "";
+
+        // Updates Save Map button text to show * when there are unsaved changes
+        const refreshSaveMapBtn = async () => {
+            if (isLocked) return;
+            const dirty = await hasUnsavedChanges(mapId);
+            saveMapBtn.textContent = dirty ? "Save Map *" : "Save Map";
+        };
+
         saveMapBtn.addEventListener("click", async () => {
             await saveMap(mapId, treasureMapInfo, goals, ss);
             saveMapBtn.textContent = "✔ Map Saved";
-            setTimeout(() => { saveMapBtn.textContent = "Save Map"; }, 1800);
+            setTimeout(async () => { await refreshSaveMapBtn(); }, 1800);
         });
+
+        // Initial check on popup open
+        refreshSaveMapBtn();
 
         // Lock / Unlock toggle button
         const lockToggleBtn = document.createElement("button");

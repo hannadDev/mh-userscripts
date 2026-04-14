@@ -1,5 +1,8 @@
 __Map Cost Estimator__
 
+v1.4.0
+- Added reserve feature for hunters
+
 v1.3.0
 - Added status to map goals which includes invited and paid
 
