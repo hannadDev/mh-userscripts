@@ -1,5 +1,8 @@
 __Map Cost Estimator__
 
+v1.4.1
+- Auto input of map cost and RMD cost when showing a new map
+
 v1.4.0
 - Added reserve feature for hunters
 

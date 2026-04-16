@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.4.0
+// @version      1.4.1
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -713,6 +713,11 @@
                     const p = await getLatestPrice(store, g.unique_id);
                     ss.prices[key] = p || 0;
                 }
+                // Auto-fetch latest map cost and RMD cost from their respective stores
+                const latestMapCost = await getLatestMapTypePrice(treasureMapInfo.map_type);
+                const latestRmd = await getLatestOtherPrice(RMD_KEY);
+                if (latestMapCost !== null) ss.mapCost = latestMapCost;
+                if (latestRmd !== null) ss.dustCost = latestRmd;
                 // Initialise slot prices array
                 const slotCount = Math.max(0, (treasureMapInfo.max_hunters || 5) - 1);
                 ss.slotPrices = new Array(slotCount).fill(0);
