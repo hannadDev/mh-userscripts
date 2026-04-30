@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Journal Log Tracker
-// @version      1.4.2
+// @version      1.4.3
 // @description  Tracks when your journal log is going to show up next and shows a button to access your last journal log
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -249,11 +249,11 @@
             } else if (tdElements[i].innerHTML.includes("Total:")) {
                 // Left is gold. Right is points
                 if (tdElements[i].classList.contains('leftSide')) {
-                    if (tdElements[i].nextSibling) {
+                    if (tdElements[i].nextSibling && tdElements[i].nextSibling.innerHTML) {
                         entryInfo.GoldTotal = Number.parseInt(tdElements[i].nextSibling.innerHTML.replaceAll(',', ''));
                     }
                 } else {
-                    if (tdElements[i].nextSibling) {
+                    if (tdElements[i].nextSibling && tdElements[i].nextSibling.innerHTML) {
                         entryInfo.PointsTotal = Number.parseInt(tdElements[i].nextSibling.innerHTML.replaceAll(',', ''));
                     }
                 }

@@ -28,6 +28,9 @@ v1.0.0
 
 __Journal Log Tracker__
 
+v1.4.3
+- Fixed issue for when SEH loot counter script is active at the same time
+
 v1.4.2
 - Changed pagination into a scrollable table
 
