@@ -1,5 +1,10 @@
 __Map Cost Estimator__
 
+v1.5.0
+- Added option to hide completed goals
+- Added cost breakdown popup
+- Added link to open the map
+
 v1.4.1
 - Auto input of map cost and RMD cost when showing a new map
 
