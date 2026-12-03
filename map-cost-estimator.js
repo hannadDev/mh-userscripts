@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         MH - Map Cost Estimator
-// @version      1.5.0
+// @version      1.6.0
 // @description  Helps maptains estimate and track map costs based on snipe prices set by the user
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
 // @match        https://www.mousehuntgame.com/*
 // @icon         https://cdn-icons-png.freepik.com/512/2144/2144838.png
-// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.3/scripts/utils.js
+// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/scripts/utils.js
 // @require      https://cdn.jsdelivr.net/npm/mousehunt-utils@1.10.5/mousehunt-utils.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js
 // @license      MIT
@@ -20,12 +20,13 @@
     const isDebug = false;
 
     const IDB_NAME = "mh-map-cost-estimator";
-    const IDB_VERSION = 2;
+    const IDB_VERSION = 3;
     const STORE_MOUSE_PRICES = "mouse_prices";
     const STORE_ITEM_PRICES = "item_prices";
     const STORE_MAPS = "maps";
     const STORE_OTHER_PRICES = "other_prices";      // RMD and future misc items; key: string id
     const STORE_MAP_TYPE_PRICES = "map_type_prices";   // map purchase price history; key: map_type
+    const STORE_GOAL_GROUPS = "goal_groups";        // group templates; key: group_id
 
     const RMD_KEY = "rare_map_dust";
 
@@ -35,6 +36,7 @@
     let estimatorPopup = null;
     let historyPopup = null;
     let breakdownPopup = null;
+    let groupManagementPopup = null;
 
     const sessionState = {};
 
@@ -44,8 +46,8 @@
 
     // #region Stylesheets
 
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.3/stylesheets/main.css");
-    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.3/stylesheets/map-cost-estimator.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/stylesheets/main.css");
+    hd_utils.addStyleElement("https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/stylesheets/map-cost-estimator.css");
 
     // #endregion
 
@@ -68,6 +70,8 @@
                     db.createObjectStore(STORE_OTHER_PRICES, { keyPath: "id" });
                 if (!db.objectStoreNames.contains(STORE_MAP_TYPE_PRICES))
                     db.createObjectStore(STORE_MAP_TYPE_PRICES, { keyPath: "map_type" });
+                if (!db.objectStoreNames.contains(STORE_GOAL_GROUPS))
+                    db.createObjectStore(STORE_GOAL_GROUPS, { keyPath: "group_id" });
             };
         });
     }
@@ -223,6 +227,59 @@
 
     // #endregion
 
+    // #region Group helpers
+
+    /** Generate a unique group ID */
+    function generateGroupId() {
+        return `group_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    }
+
+    /** Get all group templates from the database */
+    async function getAllGroups() {
+        try {
+            return await idbGetAll(STORE_GOAL_GROUPS);
+        } catch {
+            return [];
+        }
+    }
+
+    /** Save a group template */
+    async function saveGroup(group) {
+        await idbPut(STORE_GOAL_GROUPS, group);
+    }
+
+    /** Delete a group template */
+    async function deleteGroup(groupId) {
+        await idbDelete(STORE_GOAL_GROUPS, groupId);
+    }
+
+    /** 
+     * Detect which known groups match goals in the current map.
+     * Returns array of { group, matchingGoals[] }
+     */
+    async function detectGroupsInMap(goals) {
+        const allGroups = await getAllGroups();
+        const detected = [];
+        
+        for (const group of allGroups) {
+            const matchingGoals = goals.filter(g => 
+                g.model_type === "mouse" && group.mice.includes(g.name)
+            );
+            
+            if (matchingGoals.length > 0) {
+                detected.push({
+                    group,
+                    matchingGoals,
+                    allPresent: matchingGoals.length === group.mice.length
+                });
+            }
+        }
+        
+        return detected;
+    }
+
+    // #endregion
+
     // #region Map saving & loading
 
     async function saveMap(mapId, treasureMapInfo, goals, ss) {
@@ -242,6 +299,7 @@
             unified_slot_price: ss.unifiedSlotPrice || 0,
             saved_date: new Date().toISOString(),
             is_locked: ss.locked || false,
+            goal_groups: ss.goalGroups || [],  // Applied groups for this map
             goals: goals.map(g => {
                 const key = `${g.model_type}_${g.unique_id}`;
                 return {
@@ -255,6 +313,7 @@
                     invited: ss.goalStatus[key]?.invited || false,
                     paid: ss.goalStatus[key]?.paid || false,
                     reservation: ss.goalReservations[key] || "",
+                    group_id: ss.goalGroupIds[key] || null,  // Which group this goal belongs to
                 };
             }),
         };
@@ -342,6 +401,281 @@
             overlay.appendChild(box);
             document.body.appendChild(overlay);
         });
+    }
+
+    // #endregion
+
+    // #region Group Detection & Management
+
+    /**
+     * Shows a prompt when groups are detected in a new map
+     */
+    async function showGroupDetectionPrompt(mapId, detectedGroups, goals, treasureMapInfo) {
+        document.getElementById("mce-group-detect-overlay")?.remove();
+        
+        const overlay = document.createElement("div");
+        overlay.id = "mce-group-detect-overlay";
+
+        const dialog = document.createElement("div");
+        dialog.classList.add("mce-popup");
+        dialog.style.cssText = "width:450px;max-width:90%;position:relative;";
+
+        const titleRow = document.createElement("div");
+        titleRow.classList.add("mce-title-row");
+        
+        const title = document.createElement("h2");
+        title.textContent = "Groups Detected";
+        titleRow.appendChild(title);
+        dialog.appendChild(titleRow);
+
+        const msg = document.createElement("p");
+        msg.style.cssText = "margin:0 0 14px;font-size:0.93em;";
+        msg.textContent = `Found ${detectedGroups.length} known group${detectedGroups.length !== 1 ? 's' : ''} in this map. Apply them?`;
+        dialog.appendChild(msg);
+
+        const groupList = document.createElement("div");
+        groupList.style.cssText = "margin-bottom:16px;max-height:200px;overflow-y:auto;";
+        
+        for (const { group, matchingGoals, allPresent } of detectedGroups) {
+            const groupRow = document.createElement("label");
+            groupRow.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px;background:#fffdf5;border-left:3px solid #b8860b;margin-bottom:4px;cursor:pointer;border-radius:3px;";
+            
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = true;
+            checkbox.dataset.groupId = group.group_id;
+            
+            const text = document.createElement("span");
+            text.style.fontSize = "0.93em";
+            text.textContent = `${group.name} (${matchingGoals.length}/${group.mice.length} mice${allPresent ? '' : ', partial'})`;
+            
+            groupRow.appendChild(checkbox);
+            groupRow.appendChild(text);
+            groupList.appendChild(groupRow);
+        }
+        dialog.appendChild(groupList);
+
+        const btnRow = document.createElement("div");
+        btnRow.classList.add("mce-btn-row");
+
+        const applyBtn = document.createElement("button");
+        applyBtn.classList.add("mce-btn", "mce-btn-primary");
+        applyBtn.textContent = "Apply Selected";
+        applyBtn.addEventListener("click", () => {
+            const selectedCheckboxes = groupList.querySelectorAll("input[type=checkbox]:checked");
+            const selectedGroupIds = Array.from(selectedCheckboxes).map(cb => cb.dataset.groupId);
+            
+            for (const groupId of selectedGroupIds) {
+                const detected = detectedGroups.find(d => d.group.group_id === groupId);
+                if (detected) {
+                    applyGroupToMap(mapId, detected.group, detected.matchingGoals);
+                }
+            }
+            
+            overlay.remove();
+            
+            // Refresh estimator to show groups
+            const popup = document.getElementById("mce-popup");
+            if (popup) {
+                const rect = popup.getBoundingClientRect();
+                popup.remove();
+                estimatorPopup = null;
+                showCostEstimator(treasureMapInfo).then(() => {
+                    const newPopup = document.getElementById("mce-popup");
+                    if (newPopup) {
+                        newPopup.style.top = rect.top + "px";
+                        newPopup.style.left = rect.left + "px";
+                        newPopup.style.transform = "none";
+                    }
+                });
+            }
+        });
+
+        const skipBtn = document.createElement("button");
+        skipBtn.classList.add("mce-btn");
+        skipBtn.textContent = "Don't Apply";
+        skipBtn.addEventListener("click", () => overlay.remove());
+
+        btnRow.append(applyBtn, skipBtn);
+        dialog.appendChild(btnRow);
+        overlay.appendChild(dialog);
+        document.body.appendChild(overlay);
+    }
+
+    /**
+     * Apply a group template to the current map
+     */
+    function applyGroupToMap(mapId, group, matchingGoals) {
+        const ss = sessionState[mapId];
+        if (!ss) return;
+
+        // Create group entry in session state
+        const goalKeys = matchingGoals.map(g => `${g.model_type}_${g.unique_id}`);
+        
+        ss.goalGroups.push({
+            group_id: group.group_id,
+            name: group.name,
+            price: 0,
+            goals: goalKeys
+        });
+
+        // Mark each goal as belonging to this group
+        for (const key of goalKeys) {
+            ss.goalGroupIds[key] = group.group_id;
+        }
+    }
+
+    /**
+     * Show group management popup
+     */
+    async function showGroupManagement() {
+        document.getElementById("mce-group-mgmt-popup")?.remove();
+
+        const popup = document.createElement("div");
+        popup.id = "mce-group-mgmt-popup";
+        popup.classList.add("mce-popup");
+        popup.style.width = "500px";
+        groupManagementPopup = popup;
+
+        const titleRow = document.createElement("div");
+        titleRow.classList.add("mce-title-row");
+
+        const title = document.createElement("h2");
+        title.textContent = "Manage Groups";
+        titleRow.appendChild(title);
+        hd_utils.dragElement(popup, title);
+
+        popup.appendChild(titleRow);
+
+        const subtitle = document.createElement("div");
+        subtitle.classList.add("mce-subtitle");
+        subtitle.textContent = "Group templates for goal pricing";
+        popup.appendChild(subtitle);
+
+        // Groups list
+        const groupsWrapper = document.createElement("div");
+        groupsWrapper.style.cssText = "max-height:300px;overflow-y:auto;margin-bottom:12px;";
+        
+        const renderGroups = async () => {
+            groupsWrapper.innerHTML = "";
+            const groups = await getAllGroups();
+            
+            if (groups.length === 0) {
+                const empty = document.createElement("p");
+                empty.style.cssText = "text-align:center;color:#7a5c2e;padding:20px;";
+                empty.textContent = "No groups created yet.";
+                groupsWrapper.appendChild(empty);
+            } else {
+                for (const group of groups) {
+                    const groupRow = document.createElement("div");
+                    groupRow.classList.add("mce-group-row");
+                    
+                    const info = document.createElement("div");
+                    info.classList.add("mce-group-info");
+                    
+                    const groupName = document.createElement("div");
+                    groupName.classList.add("mce-group-name");
+                    groupName.textContent = group.name;
+                    
+                    const miceList = document.createElement("div");
+                    miceList.classList.add("mce-group-mice");
+                    miceList.textContent = group.mice.join(", ");
+                    
+                    info.appendChild(groupName);
+                    info.appendChild(miceList);
+                    
+                    const delBtn = document.createElement("button");
+                    delBtn.classList.add("mce-group-delete");
+                    delBtn.textContent = "Delete";
+                    delBtn.addEventListener("click", async () => {
+                        await deleteGroup(group.group_id);
+                        renderGroups();
+                    });
+                    
+                    groupRow.appendChild(info);
+                    groupRow.appendChild(delBtn);
+                    groupsWrapper.appendChild(groupRow);
+                }
+            }
+        };
+        
+        await renderGroups();
+        popup.appendChild(groupsWrapper);
+
+        // Create new group section
+        const createTitle = document.createElement("div");
+        createTitle.classList.add("mce-section-title");
+        createTitle.textContent = "Create New Group";
+        popup.appendChild(createTitle);
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.placeholder = "Group name (e.g., DD Fire 750+)";
+        nameInput.style.cssText = "width:100%;margin-bottom:8px;padding:6px;border:1px solid #c8a860;border-radius:3px;";
+        popup.appendChild(nameInput);
+
+        const miceInput = document.createElement("textarea");
+        miceInput.placeholder = "Mouse names, one per line";
+        miceInput.rows = 4;
+        miceInput.style.cssText = "width:100%;margin-bottom:10px;padding:6px;border:1px solid #c8a860;border-radius:3px;font-family:'Georgia',serif;resize:vertical;";
+        popup.appendChild(miceInput);
+
+        const createBtnRow = document.createElement("div");
+        createBtnRow.classList.add("mce-btn-row");
+        createBtnRow.style.marginTop = "0";
+        createBtnRow.style.marginBottom = "10px";
+        
+        const createBtn = document.createElement("button");
+        createBtn.classList.add("mce-btn", "mce-btn-primary");
+        createBtn.textContent = "Create Group";
+        createBtn.addEventListener("click", async () => {
+            const name = nameInput.value.trim();
+            const miceText = miceInput.value.trim();
+            
+            if (!name || !miceText) {
+                alert("Please enter a group name and at least one mouse.");
+                return;
+            }
+            
+            const mice = miceText.split("\n").map(m => m.trim()).filter(Boolean);
+            if (mice.length === 0) {
+                alert("Please enter at least one mouse name.");
+                return;
+            }
+            
+            const newGroup = {
+                group_id: generateGroupId(),
+                name,
+                mice,
+                created_date: new Date().toISOString(),
+                last_used: new Date().toISOString()
+            };
+            
+            await saveGroup(newGroup);
+            nameInput.value = "";
+            miceInput.value = "";
+            renderGroups();
+        });
+        createBtnRow.appendChild(createBtn);
+        popup.appendChild(createBtnRow);
+
+        // Close button
+        const btnRow = document.createElement("div");
+        btnRow.classList.add("mce-btn-row");
+        btnRow.style.marginTop = "8px";
+
+        const closeBtn = document.createElement("button");
+        closeBtn.classList.add("mce-btn", "mce-btn-danger");
+        closeBtn.textContent = "Close";
+        closeBtn.addEventListener("click", () => {
+            popup.remove();
+            groupManagementPopup = null;
+        });
+
+        btnRow.appendChild(closeBtn);
+        popup.appendChild(btnRow);
+
+        document.body.appendChild(popup);
     }
 
     // #endregion
@@ -509,12 +843,17 @@
         importBtn.textContent = "⬆ Import Data";
         importBtn.addEventListener("click", importData);
 
+        const manageGroupsBtn = document.createElement("button");
+        manageGroupsBtn.classList.add("mce-btn");
+        manageGroupsBtn.textContent = "Manage Groups";
+        manageGroupsBtn.addEventListener("click", showGroupManagement);
+
         const closeBtn = document.createElement("button");
         closeBtn.classList.add("mce-btn");
         closeBtn.textContent = "Close";
         closeBtn.addEventListener("click", () => popup.remove());
 
-        btnRow.append(exportBtn, importBtn, closeBtn);
+        btnRow.append(exportBtn, importBtn, manageGroupsBtn, closeBtn);
         popup.appendChild(btnRow);
         document.body.appendChild(popup);
     }
@@ -572,14 +911,15 @@
     // #region Import / Export
 
     async function exportAllData() {
-        let mousePrices, itemPrices, maps, otherPrices, mapTypePrices;
+        let mousePrices, itemPrices, maps, otherPrices, mapTypePrices, goalGroups;
         try {
-            [mousePrices, itemPrices, maps, otherPrices, mapTypePrices] = await Promise.all([
+            [mousePrices, itemPrices, maps, otherPrices, mapTypePrices, goalGroups] = await Promise.all([
                 idbGetAll(STORE_MOUSE_PRICES),
                 idbGetAll(STORE_ITEM_PRICES),
                 idbGetAll(STORE_MAPS),
                 idbGetAll(STORE_OTHER_PRICES),
                 idbGetAll(STORE_MAP_TYPE_PRICES),
+                idbGetAll(STORE_GOAL_GROUPS),
             ]);
         } catch (e) {
             console.error("[MCE] Export failed:", e);
@@ -588,13 +928,14 @@
         }
 
         const data = {
-            version: 2,
+            version: 3,
             exported_at: new Date().toISOString(),
             mouse_prices: mousePrices || [],
             item_prices: itemPrices || [],
             maps: maps || [],
             other_prices: otherPrices || [],
             map_type_prices: mapTypePrices || [],
+            goal_groups: goalGroups || [],
         };
 
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -617,7 +958,7 @@
             let data;
             try { data = JSON.parse(text); } catch { alert("Invalid JSON file."); return; }
 
-            if (!data.version || data.version !== 2) {
+            if (!data.version || (data.version !== 2 && data.version !== 3)) {
                 alert("Unsupported data format version.");
                 return;
             }
@@ -629,6 +970,9 @@
                 for (const rec of (data.maps || [])) promises.push(idbPut(STORE_MAPS, rec));
                 for (const rec of (data.other_prices || [])) promises.push(idbPut(STORE_OTHER_PRICES, rec));
                 for (const rec of (data.map_type_prices || [])) promises.push(idbPut(STORE_MAP_TYPE_PRICES, rec));
+                if (data.version >= 3) {
+                    for (const rec of (data.goal_groups || [])) promises.push(idbPut(STORE_GOAL_GROUPS, rec));
+                }
                 await Promise.all(promises);
                 alert("Data imported successfully!");
             } catch (err) {
@@ -665,6 +1009,8 @@
                 unifiedSlotPrice: 0,
                 goalStatus: {},       // key -> { invited: bool, paid: bool }
                 goalReservations: {}, // key -> string (free-form hunter name/id)
+                goalGroups: [],       // Applied groups: [{ group_id, name, price, goals: [key, ...] }]
+                goalGroupIds: {},     // key -> group_id (which group each goal belongs to)
                 locked: false,
                 manuallyUnlocked: false,
             };
@@ -683,6 +1029,7 @@
                 ss.samePriceSlots = savedMap.same_price_slots || false;
                 ss.unifiedSlotPrice = savedMap.unified_slot_price || 0;
                 ss.locked = savedMap.is_locked || false;
+                ss.goalGroups = savedMap.goal_groups || [];
                 for (const g of (savedMap.goals || [])) {
                     const gKey = `${g.model_type}_${g.unique_id}`;
                     ss.prices[gKey] = g.price || 0;
@@ -693,6 +1040,7 @@
                     // Clear reservation if the goal is now caught (live data takes priority)
                     const liveGoal = goals.find(lg => `${lg.model_type}_${lg.unique_id}` === gKey);
                     ss.goalReservations[gKey] = (liveGoal?.caught) ? "" : (g.reservation || "");
+                    ss.goalGroupIds[gKey] = g.group_id || null;
                 }
 
                 // Auto-save if goal state changed since last save
@@ -717,6 +1065,13 @@
                 const slotCount = Math.max(0, (treasureMapInfo.max_hunters || 5) - 1);
                 ss.slotPrices = new Array(slotCount).fill(0);
                 ss.samePriceSlots = true;
+                
+                // Auto-detect groups for new maps
+                const detectedGroups = await detectGroupsInMap(goals);
+                if (detectedGroups.length > 0 && !ss.locked) {
+                    // Show detection prompt after popup renders
+                    setTimeout(() => showGroupDetectionPrompt(mapId, detectedGroups, goals, treasureMapInfo), 300);
+                }
             }
             ss.loaded = true;
         }
@@ -731,6 +1086,7 @@
         // ── Build popup ──────────────────────────────────────────────────────
         const popup = document.createElement("div");
         popup.id = "mce-popup";
+        popup.classList.add("hd-popup");
         estimatorPopup = popup;
 
         // Title + refresh button + open map button row
@@ -775,6 +1131,7 @@
         });
         buttonContainer.appendChild(refreshBtn);
 
+        // NEW FEATURE 1: Open Map in New Tab button
         const openMapBtn = document.createElement("button");
         openMapBtn.classList.add("mce-btn", "mce-btn-refresh");
         openMapBtn.innerHTML = "↗";
@@ -941,6 +1298,7 @@
         goalsTitle.classList.add("mce-section-title");
         goalsTitle.id = "mce-goals-title";
         
+        // NEW FEATURE 2: Hide Completed Goals checkbox
         const goalsTitleText = document.createElement("span");
         goalsTitleText.textContent = `Goals (${caughtCount} / ${goals.length})`;
         goalsTitle.appendChild(goalsTitleText);
@@ -985,7 +1343,30 @@
             dbPrices[key] = await getLatestPrice(priceStoreName(goal.model_type), goal.unique_id) ?? null;
         }
 
+        // Organize goals into groups and ungrouped
+        const groupedGoals = {};  // group_id -> { group, goals: [] }
+        const ungroupedGoals = [];
+
         for (const goal of goals) {
+            const key = `${goal.model_type}_${goal.unique_id}`;
+            const groupId = ss.goalGroupIds[key];
+            
+            if (groupId) {
+                if (!groupedGoals[groupId]) {
+                    const groupData = ss.goalGroups.find(g => g.group_id === groupId);
+                    groupedGoals[groupId] = {
+                        group: groupData,
+                        goals: []
+                    };
+                }
+                groupedGoals[groupId].goals.push(goal);
+            } else {
+                ungroupedGoals.push(goal);
+            }
+        }
+
+        // Render ungrouped goals first
+        for (const goal of ungroupedGoals) {
             const key = `${goal.model_type}_${goal.unique_id}`;
             const tr = document.createElement("tr");
             tr.classList.add(goal.caught ? "mce-row-caught" : "mce-row-pending");
@@ -1232,10 +1613,205 @@
             tbody.appendChild(tr);
         }
 
+        // Render grouped goals
+        for (const [groupId, { group, goals: groupGoals }] of Object.entries(groupedGoals)) {
+            // Create group header row (matches 4-column structure: Name | Hunter | Price | Status)
+            const groupHeaderRow = document.createElement("tr");
+            groupHeaderRow.classList.add("mce-group-header-row");
+            groupHeaderRow.dataset.groupId = groupId;
+            groupHeaderRow.dataset.expanded = "false";
+
+            // Column 1: Expand arrow + Group name
+            const groupNameCell = document.createElement("td");
+            groupNameCell.style.cssText = "padding:8px;";
+            const expandIcon = document.createElement("span");
+            expandIcon.textContent = "▶ ";
+            expandIcon.style.cssText = "font-size:0.8em;margin-right:6px;";
+            const groupNameText = document.createElement("strong");
+            groupNameText.textContent = group.name;
+            const miceCount = document.createElement("span");
+            miceCount.style.cssText = "font-size:0.85em;color:#5a4a2e;margin-left:6px;";
+            miceCount.textContent = `(${groupGoals.length} mice)`;
+            groupNameCell.appendChild(expandIcon);
+            groupNameCell.appendChild(groupNameText);
+            groupNameCell.appendChild(miceCount);
+            groupHeaderRow.appendChild(groupNameCell);
+
+            // Column 2: Empty (Hunter column)
+            const emptyHunterCell = document.createElement("td");
+            emptyHunterCell.textContent = "—";
+            emptyHunterCell.style.cssText = "text-align:center;color:#9a7a50;";
+            groupHeaderRow.appendChild(emptyHunterCell);
+
+            // Column 3: Group price input
+            const groupPriceCell = document.createElement("td");
+            groupPriceCell.style.whiteSpace = "nowrap";
+            const groupPriceInput = document.createElement("input");
+            groupPriceInput.type = "number";
+            groupPriceInput.min = "0";
+            groupPriceInput.value = group.price || 0;
+            groupPriceInput.disabled = isLocked;
+            groupPriceInput.style.width = "90px";
+            groupPriceInput.addEventListener("input", (e) => {
+                e.stopPropagation();
+                const newPrice = Number(groupPriceInput.value) || 0;
+                const groupData = ss.goalGroups.find(g => g.group_id === groupId);
+                if (groupData) {
+                    groupData.price = newPrice;
+                    refreshSaveMapBtn();
+                    updateTotal();
+                }
+            });
+            groupPriceInput.addEventListener("click", (e) => e.stopPropagation());
+            groupPriceCell.appendChild(groupPriceInput);
+            groupHeaderRow.appendChild(groupPriceCell);
+
+            // Column 4: Invited/Paid buttons + Ungroup button (Status column)
+            const statusCell = document.createElement("td");
+            statusCell.style.whiteSpace = "nowrap";
+            
+            // Initialize group status if not exists
+            const groupStatusKey = `group_${groupId}`;
+            if (!ss.goalStatus[groupStatusKey]) ss.goalStatus[groupStatusKey] = { invited: false, paid: false };
+            
+            const makeToggleBtn = (emoji, activeTitle, inactiveTitle, activeColor, activeBorder) => {
+                const btn = document.createElement("button");
+                btn.style.cssText = `padding:2px 7px;border-radius:3px;font-size:0.88em;cursor:pointer;font-family:'Georgia',serif;border:1px solid #b8a070;background:#e8d5a3;color:#3a2200;transition:background 0.12s;margin-right:4px;`;
+                btn.dataset.emoji = emoji;
+                const refresh = (active) => {
+                    btn.title = active ? activeTitle : inactiveTitle;
+                    btn.textContent = emoji;
+                    btn.style.background = active ? activeColor : "#e8d5a3";
+                    btn.style.borderColor = active ? activeBorder : "#b8a070";
+                    btn.style.color = active ? "#fff" : "#3a2200";
+                    btn.style.opacity = isLocked ? "0.6" : "1";
+                    btn.disabled = isLocked;
+                };
+                return { btn, refresh };
+            };
+            
+            const { btn: groupInvitedBtn, refresh: refreshGroupInvited } = makeToggleBtn(
+                "👤", "Invited (click to undo)", "Not invited (click to invite)", "#3a7abd", "#2a5a9a"
+            );
+            const { btn: groupPaidBtn, refresh: refreshGroupPaid } = makeToggleBtn(
+                "💰", "Paid (click to undo)", "Not paid (click to mark paid)", "#3a8a3a", "#2a6a2a"
+            );
+            
+            refreshGroupInvited(ss.goalStatus[groupStatusKey].invited);
+            refreshGroupPaid(ss.goalStatus[groupStatusKey].paid);
+            
+            groupInvitedBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                ss.goalStatus[groupStatusKey].invited = !ss.goalStatus[groupStatusKey].invited;
+                refreshGroupInvited(ss.goalStatus[groupStatusKey].invited);
+                refreshSaveMapBtn();
+            });
+            
+            groupPaidBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                ss.goalStatus[groupStatusKey].paid = !ss.goalStatus[groupStatusKey].paid;
+                refreshGroupPaid(ss.goalStatus[groupStatusKey].paid);
+                refreshSaveMapBtn();
+            });
+            
+            const ungroupBtn = document.createElement("button");
+            ungroupBtn.classList.add("mce-btn");
+            ungroupBtn.textContent = "Ungroup";
+            ungroupBtn.style.cssText = "padding:2px 8px;font-size:0.85em;";
+            ungroupBtn.disabled = isLocked;
+            ungroupBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                // Ungroup: remove from goalGroups and goalGroupIds
+                ss.goalGroups = ss.goalGroups.filter(g => g.group_id !== groupId);
+                for (const goal of groupGoals) {
+                    const gKey = `${goal.model_type}_${goal.unique_id}`;
+                    delete ss.goalGroupIds[gKey];
+                }
+                // Refresh popup
+                const rect = popup.getBoundingClientRect();
+                popup.remove();
+                estimatorPopup = null;
+                showCostEstimator(treasureMapInfo).then(() => {
+                    const newPopup = document.getElementById("mce-popup");
+                    if (newPopup) {
+                        newPopup.style.top = rect.top + "px";
+                        newPopup.style.left = rect.left + "px";
+                        newPopup.style.transform = "none";
+                    }
+                });
+            });
+            
+            statusCell.appendChild(groupInvitedBtn);
+            statusCell.appendChild(groupPaidBtn);
+            statusCell.appendChild(ungroupBtn);
+            groupHeaderRow.appendChild(statusCell);
+
+            tbody.appendChild(groupHeaderRow);
+
+            // Toggle expand/collapse
+            groupHeaderRow.addEventListener("click", () => {
+                const isExpanded = groupHeaderRow.dataset.expanded === "true";
+                groupHeaderRow.dataset.expanded = isExpanded ? "false" : "true";
+                expandIcon.textContent = isExpanded ? "▶ " : "▼ ";
+                
+                const detailRows = tbody.querySelectorAll(`tr[data-group-detail="${groupId}"]`);
+                detailRows.forEach(row => {
+                    row.style.display = isExpanded ? "none" : "";
+                });
+            });
+
+            // Create detail rows for each goal in the group (initially hidden)
+            for (const goal of groupGoals) {
+                const key = `${goal.model_type}_${goal.unique_id}`;
+                const detailRow = document.createElement("tr");
+                detailRow.classList.add(goal.caught ? "mce-row-caught" : "mce-row-pending");
+                detailRow.dataset.groupDetail = groupId;
+                detailRow.dataset.completed = goal.isCompleted ? "true" : "false";
+                detailRow.style.display = "none"; // Hidden by default
+
+                // Column 1: Goal name (indented)
+                const tdName = document.createElement("td");
+                tdName.style.paddingLeft = "24px";
+                tdName.textContent = goal.name;
+                tdName.style.fontSize = "0.9em";
+                detailRow.appendChild(tdName);
+
+                // Column 2: Hunter
+                const tdHunter = document.createElement("td");
+                tdHunter.classList.add("mce-td-hunter");
+                if (goal.catcher) {
+                    const a = document.createElement("a");
+                    a.href = `https://www.mousehuntgame.com/profile.php?id=${goal.catcher.user_id}`;
+                    a.target = "_blank";
+                    a.rel = "noopener noreferrer";
+                    a.textContent = goal.catcher.name;
+                    tdHunter.appendChild(a);
+                } else {
+                    tdHunter.textContent = "—";
+                }
+                detailRow.appendChild(tdHunter);
+
+                // Column 3: Price (show group indicator)
+                const tdPrice = document.createElement("td");
+                tdPrice.style.cssText = "text-align:center;color:#9a7a50;font-style:italic;font-size:0.9em;";
+                tdPrice.textContent = "(grouped)";
+                detailRow.appendChild(tdPrice);
+
+                // Column 4: Status (read-only, no buttons for individual goals in a group)
+                const tdStatus = document.createElement("td");
+                tdStatus.style.cssText = "text-align:center;color:#9a7a50;font-style:italic;font-size:0.9em;";
+                tdStatus.textContent = "—";
+                detailRow.appendChild(tdStatus);
+
+                tbody.appendChild(detailRow);
+            }
+        }
+
         table.appendChild(tbody);
         tableWrapper.appendChild(table);
         popup.appendChild(tableWrapper);
 
+        // NEW FEATURE 2: Hide Completed Goals functionality
         hideCompletedCheckbox.addEventListener("change", () => {
             const rows = tbody.querySelectorAll("tr");
             rows.forEach(row => {
@@ -1359,8 +1935,19 @@
         // (overhead input listeners are wired inline in the overhead section above)
 
         function getTotal() {
-            const goalSum = Object.values(ss.prices).reduce((a, b) => a + (b || 0), 0);
-            return (ss.mapCost || 0) + (ss.dustCost || 0) + (ss.miscCost || 0) + goalSum;
+            // Calculate ungrouped goal prices
+            let goalSum = 0;
+            for (const [key, price] of Object.entries(ss.prices)) {
+                // Only count if not in a group
+                if (!ss.goalGroupIds[key]) {
+                    goalSum += (price || 0);
+                }
+            }
+            
+            // Add group prices
+            const groupSum = (ss.goalGroups || []).reduce((sum, g) => sum + (g.price || 0), 0);
+            
+            return (ss.mapCost || 0) + (ss.dustCost || 0) + (ss.miscCost || 0) + goalSum + groupSum;
         }
 
         function getSlotIncome() {
@@ -1490,6 +2077,12 @@
             }
         });
 
+        // Manage Groups
+        const manageGroupsBtn = document.createElement("button");
+        manageGroupsBtn.classList.add("mce-btn");
+        manageGroupsBtn.textContent = "Manage Groups";
+        manageGroupsBtn.addEventListener("click", showGroupManagement);
+
         // Maps Log
         const logBtn = document.createElement("button");
         logBtn.classList.add("mce-btn");
@@ -1514,14 +2107,14 @@
             estimatorPopup = null;
         });
 
-        btnRow.append(updatePricesBtn, saveMapBtn, lockToggleBtn, logBtn, closeBtn);
+        btnRow.append(updatePricesBtn, saveMapBtn, lockToggleBtn, manageGroupsBtn, logBtn, closeBtn);
         popup.appendChild(btnRow);
         document.body.appendChild(popup);
     }
 
     // #endregion
 
-    // #region Cost Breakdown popup
+    // #region NEW FEATURE 3: Cost Breakdown popup
 
     function showCostBreakdown(treasureMapInfo, goals, ss) {
         // Remove any existing breakdown popup
@@ -1529,7 +2122,7 @@
 
         const popup = document.createElement("div");
         popup.id = "mce-breakdown-popup";
-        popup.classList.add("mce-popup");
+        popup.classList.add("hd-popup", "mce-popup");
         breakdownPopup = popup;
 
         // Title row

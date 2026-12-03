@@ -33,6 +33,9 @@ v1.0.0
 
 __Journal Log Tracker__
 
+v1.4.4
+- Updated styling to match the other scripts (themed popup and buttons, dark mode support)
+
 v1.4.3
 - Fixed issue for when SEH loot counter script is active at the same time
 
@@ -108,6 +111,11 @@ v0.1
 
 
 __Golem Visit Stats__
+
+v2.1.2
+- Updated styling to match the other scripts (themed popup and buttons, dark mode support)
+- Fixed 12 am being read as 12 pm when calculating hours until max aura
+- Event data is now loaded from a different host
 
 v2.1.1
 - Fixed another issue in calculating hours unitl max aura

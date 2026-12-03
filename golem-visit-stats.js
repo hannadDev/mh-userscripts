@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         MH - Golem Visit Stats
-// @version      2.1.1
+// @version      2.1.2
 // @description  Shows golem visit numbers without having to bell your golem or have an idle one. Also adds a small tooltip in the aura to inform you of the hours left until max aura and the number of golems / hats needed for it.
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
 // @match        https://www.mousehuntgame.com/*
 // @icon         https://www.mousehuntgame.com/images/items/stats/large/680f6a68612ca9181a90b5719b20ef78.png
-// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.0.3/scripts/utils.js
-// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.0.3/scripts/statics.js
+// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/scripts/utils.js
+// @require      https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/scripts/statics.js
 // @require      https://cdn.jsdelivr.net/npm/mousehunt-utils@1.10.5/mousehunt-utils.js
 // @license      MIT
 // ==/UserScript==
@@ -15,8 +15,8 @@
 (function () {
     "use strict";
 
-    const stylesheetUrl = "https://cdn.jsdelivr.net/npm/mh-assets@1.0.8/stylesheets/main.css";
-    const dataUrl = "https://raw.githubusercontent.com/hannadDev/mh-assets/main/data/golem-visit-stats-data.json";
+    const stylesheetUrl = "https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/stylesheets/main.css";
+    const dataUrl = "https://gitea.hannad.dev/hannad/Mousehunt-Assets/raw/branch/main/data/golem-visit-stats-data.json";
 
     hd_utils.addStyleElement(stylesheetUrl);
 
@@ -363,6 +363,8 @@
 
             if (period === "pm" && hours != "12") {
                 hours = 12 + parseInt(hours);
+            } else if (period === "am" && hours == "12") {
+                hours = 0;
             }
 
             const parsedDate = new Date(`${currentAuraDateSplit[2]}/${hd_statics.monthMap.get(currentAuraDateSplit[0])}/${currentAuraDateSplit[1].replace(",", "")} ${hours}:${minutes}`);
@@ -393,6 +395,8 @@
 
             if (endPeriod === "pm" && endHours != "12") {
                 endHours = 12 + parseInt(endHours);
+            } else if (endPeriod === "am" && endHours == "12") {
+                endHours = 0;
             }
 
             const parsedEndDate = new Date(`${endAuraDateTextSplit[2]}/${hd_statics.monthMap.get(endAuraDateTextSplit[0])}/${endAuraDateTextSplit[1].replace(",", "")} ${endHours}:${endMinutes}`).getTime();
