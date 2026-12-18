@@ -112,6 +112,9 @@ v0.1
 
 __Golem Visit Stats__
 
+v2.1.3
+- Event data now falls back to a second host if the first one can't be reached
+
 v2.1.2
 - Updated styling to match the other scripts (themed popup and buttons, dark mode support)
 - Fixed 12 am being read as 12 pm when calculating hours until max aura

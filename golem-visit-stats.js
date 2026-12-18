@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Golem Visit Stats
-// @version      2.1.2
+// @version      2.1.3
 // @description  Shows golem visit numbers without having to bell your golem or have an idle one. Also adds a small tooltip in the aura to inform you of the hours left until max aura and the number of golems / hats needed for it.
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -16,7 +16,11 @@
     "use strict";
 
     const stylesheetUrl = "https://cdn.jsdelivr.net/npm/mh-assets@1.2.9/stylesheets/main.css";
-    const dataUrl = "https://gitea.hannad.dev/hannad/Mousehunt-Assets/raw/branch/main/data/golem-visit-stats-data.json";
+    // Tried in order. The GitHub copy is a mirror of the Gitea one, used if Gitea can't be reached.
+    const dataUrls = [
+        "https://gitea.hannad.dev/hannad/Mousehunt-Assets/raw/branch/main/data/golem-visit-stats-data.json",
+        "https://raw.githubusercontent.com/hannadDev/mh-assets/main/data/golem-visit-stats-data.json"
+    ];
 
     hd_utils.addStyleElement(stylesheetUrl);
 
@@ -633,7 +637,36 @@
         //#endregion
     }
 
-    hd_utils.readJson(dataUrl, (obj) => {
+    async function loadData() {
+        for (const url of dataUrls) {
+            try {
+                const response = await fetch(url);
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const obj = await response.json();
+
+                if (!obj || typeof obj.eventYear !== "string") {
+                    throw new Error("Unexpected data format");
+                }
+
+                return obj;
+            } catch (error) {
+                console.log(`Couldn't read JSON from ${url}: ${error}`);
+            }
+        }
+
+        return null;
+    }
+
+    loadData().then((obj) => {
+        if (obj === null) {
+            console.log("Golem Visit Stats: couldn't load the event data from any source. Try refreshing.");
+            return;
+        }
+
         data = obj;
         Initialize();
     });
