@@ -112,6 +112,9 @@ v0.1
 
 __Golem Visit Stats__
 
+v2.1.4
+- Added support for the new winter area (QuestWinterSkyRaid)
+
 v2.1.3
 - Event data now falls back to a second host if the first one can't be reached
 

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         MH - Golem Visit Stats
-// @version      2.1.3
+// @version      2.1.4
 // @description  Shows golem visit numbers without having to bell your golem or have an idle one. Also adds a small tooltip in the aura to inform you of the hours left until max aura and the number of golems / hats needed for it.
 // @author       hannadDev
 // @namespace    https://greasyfork.org/en/users/1238393-hannaddev
@@ -104,6 +104,10 @@
 
         if (user.quests.QuestGolemWorkshop !== undefined) {
             userQuests = user.quests.QuestGolemWorkshop;
+        }
+
+        if (user.quests.QuestWinterSkyRaid !== undefined) {
+            userQuests = user.quests.QuestWinterSkyRaid;
         }
 
         let total = {
